@@ -1,0 +1,20 @@
+<header class="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+  <nav class="mx-auto flex max-w-5xl items-center gap-6 px-6 py-4">
+    <a routerLink="/" class="text-lg font-bold text-indigo-600 dark:text-indigo-400">TaskFlow</a>
+    @if (auth.user(); as user) {
+      @for (link of links; track link.path) {
+        <a [routerLink]="link.path" routerLinkActive="active" class="nav-link">{{ link.label }}</a>
+      }
+      <span class="ml-auto text-sm text-slate-600 dark:text-slate-400" data-testid="user-name">{{ user.name }}</span>
+    }
+    <button type="button" class="nav-link" [class.ml-auto]="!auth.user()" [attr.aria-pressed]="theme.theme() === 'dark'"
+            data-testid="theme-toggle" (click)="theme.toggle()">
+      {{ theme.theme() === 'dark' ? '☀ Light' : '☾ Dark' }}
+    </button>
+    @if (auth.user()) {
+      <button type="button" class="nav-link" (click)="logout()">Log out</button>
+    } @else {
+      <a routerLink="/login" class="nav-link">Log in</a>
+    }
+  </nav>
+</header>

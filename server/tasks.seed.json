@@ -1,0 +1,7 @@
+[
+  { "id": "t1", "owner": "u1", "title": "Plan the TaskFlow store", "notes": "Signals, computed counts.", "done": true, "createdAt": 1765350000000 },
+  { "id": "t2", "owner": "u1", "title": "Split the list into components", "notes": "TaskItem gets the task as an input.", "done": false, "createdAt": 1765350060000 },
+  { "id": "t3", "owner": "u1", "title": "Put the filter in the URL", "notes": "", "done": false, "createdAt": 1765350120000 },
+  { "id": "t4", "owner": "u2", "title": "Book the team lunch", "notes": "Friday, 12:30.", "done": false, "createdAt": 1765350180000 },
+  { "id": "t5", "owner": "u2", "title": "Review Ana's pull request", "notes": "", "done": true, "createdAt": 1765350240000 }
+]

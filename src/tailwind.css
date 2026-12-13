@@ -1,0 +1,4 @@
+@import 'tailwindcss';
+
+/* dark: follows the .dark class on <html> (the toggle), not the system setting */
+@custom-variant dark (&:where(.dark, .dark *));
