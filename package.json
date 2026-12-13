@@ -10,7 +10,8 @@
     "api": "node server/api.mjs",
     "prod": "ng build && node server/api.mjs --app dist/task-manager/browser",
     "hosting": "ng build --configuration production,hosting && firebase emulators:start --only hosting --project demo-taskflow",
-    "api:hosting": "node server/api.mjs --cors http://127.0.0.1:5000"
+    "api:hosting": "node server/api.mjs --cors http://127.0.0.1:5000",
+    "ai": "tsx watch --env-file-if-exists=.env ai/server.ts"
   },
   "private": true,
   "packageManager": "npm@10.9.9",
@@ -22,6 +23,10 @@
     "@angular/forms": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
     "@angular/router": "^22.3.0",
+    "@genkit-ai/express": "^1.45.0",
+    "@genkit-ai/google-genai": "^1.45.0",
+    "express": "^5.3.0",
+    "genkit": "^1.45.0",
     "rxjs": "~7.8.0",
     "tslib": "^2.3.0"
   },
@@ -30,12 +35,15 @@
     "@angular/cli": "^22.3.1",
     "@angular/compiler-cli": "^22.3.0",
     "@tailwindcss/postcss": "^4.1.12",
+    "@types/express": "^5.0.6",
     "@vitest/coverage-v8": "^5.1.2",
     "firebase-tools": "^15.39.0",
+    "genkit-cli": "^1.46.0",
     "jsdom": "^31.0.0",
     "postcss": "^8.5.3",
     "prettier": "^3.8.1",
     "tailwindcss": "^4.1.12",
+    "tsx": "^4.23.16",
     "typescript": "~6.0.2",
     "vitest": "^5.0.0"
   }
