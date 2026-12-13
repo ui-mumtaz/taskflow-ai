@@ -1,59 +1,72 @@
-# TaskFlow
+# TaskFlow AI
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 22.3.1.
+**Build AI-Powered Angular 22 Apps: Make TaskFlow Intelligent.** The code for the free YouTube playlist by
+[AI Learning Stack](https://www.youtube.com/@AILearningStack).
 
-## Development server
+TaskFlow is the task manager we built in the [Angular 22 – Zero to Advanced course](https://github.com/ui-mumtaz/angular-22-full-course):
+standalone components, signals, login, a drag-and-drop board, dark mode and tests.
+In this playlist we make it **intelligent**: an AI assistant that streams answers, plans your week from one sentence,
+talks to AI agents through our own MCP server, understands your voice, and ships to production.
 
-To start a local development server, run:
+⭐ If this helps you, star the repo, and share your own fork in the video comments.
 
-```bash
-ng serve
-```
+## Goal
 
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
+One real app, upgraded live, with production patterns: streaming, error resilience, cost control, evals and deployment.
+No toy demos.
 
-## Code scaffolding
+## Tech stack
 
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
+| Layer | What we use |
+|---|---|
+| UI | Angular 22 (standalone, signals, `httpResource`, built-in control flow, OnPush by default), Tailwind CSS 4 |
+| AI backend | [Genkit](https://genkit.dev) 1.45 + `@genkit-ai/google-genai`, Express 5 (`@genkit-ai/express`), TypeScript via `tsx` |
+| Model | Gemini API (`gemini-3.8-flash`) |
+| Data API | TaskFlow's local API (`server/api.mjs`, no dependencies) |
+| Later modules | a custom MCP server (Node/TypeScript), WebMCP (experimental), deployment |
 
-```bash
-ng generate component component-name
-```
+## Run it
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
-
-```bash
-ng generate --help
-```
-
-## Building
-
-To build the project run:
-
-```bash
-ng build
-```
-
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
-
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
+You need Node.js 22 or newer and a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
 
 ```bash
-ng test
+npm install
+cp .env.example .env      # then paste your key after GEMINI_API_KEY=
 ```
 
-## Running end-to-end tests
-
-For end-to-end (e2e) testing, run:
+Three terminals:
 
 ```bash
-ng e2e
+npm run api     # TaskFlow API  → http://localhost:3000/api
+npm run ai      # TaskFlow AI   → http://localhost:3400/ai/summarize (Genkit + Gemini)
+npm start       # Angular app   → http://localhost:4200 (/api and /ai go through proxy.conf.json)
 ```
 
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
+Log in as **ana / taskflow-ana**, then open **AI Assistant**.
 
-## Additional Resources
+> 🔐 Your API key lives only in `.env` on the server. `.env` is git-ignored: never commit it, never put it in Angular code.
 
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+## Code along: one tag per lesson
+
+Each lesson ends with a tag, so you can compare your code at any point:
+
+```bash
+git checkout lesson-1.1
+```
+
+## The playlist
+
+| Module | Topic |
+|---|---|
+| 1 | AI-Native Angular 22 Architecture: streaming AI responses with resources & signals |
+| 2 | Resilient AI UIs: `@boundary` (developer preview), exhaustive `@switch`, `debounced()` (experimental) |
+| 3 | Genkit + Gemini: "Plan my week" with structured JSON output & tool calling |
+| 4 | Build a custom MCP server (Node/TypeScript) |
+| 5 | Voice, multimodal & WebMCP (experimental) |
+| 6 | Production AI: cost control, caching, eval testing & deployment |
+
+| Lesson | Tag | What you build |
+|---|---|---|
+| 1.1 | `lesson-1.1` | Why AI-native, the architecture, this repo, a lazy `/assistant` route, a Genkit server, the first Gemini call, and four real errors fixed (CORS, missing key, wrong model name, too much data) |
+
+📺 Playlist: [AI Learning Stack on YouTube](https://www.youtube.com/@AILearningStack)
