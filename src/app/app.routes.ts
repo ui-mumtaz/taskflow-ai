@@ -10,6 +10,8 @@ export const routes: Routes = [
     canActivate: [authGuard], canDeactivate: [unsavedChangesGuard] },
   { path: 'board', loadComponent: () => import('./features/board/board-page'), title: 'Board · TaskFlow',
     canActivate: [authGuard] },
+  { path: 'assistant', loadComponent: () => import('./features/assistant/assistant-page'), title: 'AI Assistant · TaskFlow',
+    canActivate: [authGuard] },
   { path: 'login', loadComponent: () => import('./features/auth/login-page'), title: 'Log in · TaskFlow',
     canActivate: [guestGuard] },
   { path: '**', loadComponent: () => import('./shared/not-found-page'), title: 'Not found · TaskFlow' },

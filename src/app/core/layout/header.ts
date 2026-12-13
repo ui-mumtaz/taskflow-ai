@@ -17,6 +17,7 @@ export class Header {
   protected readonly links = [
     { path: '/tasks', label: 'Tasks' },
     { path: '/board', label: BOARD_TITLE },
+    { path: '/assistant', label: 'AI Assistant' },
   ];
 
   protected logout(): void {
