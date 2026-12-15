@@ -1,5 +1,6 @@
 import { Component, DestroyRef, ResourceStreamItem, computed, inject, resource, signal, untracked } from '@angular/core';
 import { streamFlow } from 'genkit/beta/client';
+import { MarkdownPipe } from '../../shared/markdown.pipe';
 import { TaskStore } from '../tasks/task-store';
 
 /** One streamed answer: the text so far, and whether the stream has finished. */
@@ -8,10 +9,24 @@ interface Answer {
   done: boolean;
 }
 
+/** One line of the chat (Lesson 1.3). 'model' is Gemini's name for the AI's side. */
+interface ChatMessage {
+  role: 'user' | 'model';
+  text: string;
+}
+
+/** Send at most the last 10 messages (5 questions + 5 answers): every one of them is paid for again as input tokens. */
+const HISTORY_LIMIT = 10;
+
+/** Markdown has no classes, and Tailwind's reset removes list bullets: style the tags from the outside. */
+const MD = '[&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_p]:my-2 [&_strong]:font-semibold '
+  + '[&_code]:rounded [&_code]:bg-slate-100 [&_code]:px-1 dark:[&_code]:bg-slate-800';
+
 const AI_URL = '/ai/summarize'; // same origin: proxy.conf.json sends /ai to the Genkit server
 
 @Component({
   selector: 'app-assistant-page',
+  imports: [MarkdownPipe],
   template: `
     <section class="space-y-4">
       <h1 class="text-2xl font-bold">TaskFlow AI</h1>
@@ -29,6 +44,16 @@ const AI_URL = '/ai/summarize'; // same origin: proxy.conf.json sends /ai to the
         }
       </form>
 
+      <ol class="space-y-3" data-testid="chat">
+        @for (m of messages(); track $index) {
+          @if (m.role === 'user') {
+            <li class="ml-auto w-fit max-w-[80%] rounded-lg bg-indigo-600 px-3 py-2 text-white" data-testid="msg-user">{{ m.text }}</li>
+          } @else {
+            <li class="rounded-lg border border-slate-200 px-4 py-2 dark:border-slate-800 {{ md }}" data-testid="msg-model" [innerHTML]="m.text | markdown"></li>
+          }
+        }
+      </ol>
+
       @if (answer.error(); as error) {
         <p class="rounded border border-red-300 bg-red-50 p-3 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
            data-testid="ai-error">{{ errorText(error) }}</p>
@@ -36,9 +61,14 @@ const AI_URL = '/ai/summarize'; // same origin: proxy.conf.json sends /ai to the
         @let a = answer.value();
         @if (!a.text) {
           <p class="text-slate-500" data-testid="ai-loading">Thinking… {{ waited() }} s</p>
-        } @else {
-          <div class="whitespace-pre-wrap rounded border border-slate-200 p-4 dark:border-slate-800" data-testid="ai-answer">{{ a.text }}@if (!a.done) {<span class="animate-pulse">▍</span>}</div>
+        } @else if (!a.done) {
+          <!-- the cursor goes INTO the Markdown, so it sits at the end of the last line, not under it -->
+          <div class="rounded-lg border border-slate-200 px-4 py-2 dark:border-slate-800 {{ md }}" data-testid="ai-answer" [innerHTML]="a.text + '▍' | markdown"></div>
         }
+      }
+
+      @if (messages().length) {
+        <button type="button" class="text-sm text-slate-500 underline" (click)="clear()">Clear chat</button>
       }
     </section>
   `,
@@ -51,15 +81,18 @@ export default class AssistantPage {
     this.store.tasks().filter((t) => !t.done).slice(0, 100)
       .map(({ title, notes, done }) => ({ title, notes: notes.slice(0, 300), done })),
   );
+  /** The conversation so far: questions and finished answers. */
+  protected readonly messages = signal<ChatMessage[]>([]);
+  protected readonly md = MD;
   /** A NEW object on every click, so asking the same question twice still sends a request. */
-  private readonly asked = signal<{ question: string; at: number } | undefined>(undefined);
+  private readonly asked = signal<{ question: string; history: ChatMessage[]; at: number } | undefined>(undefined);
 
   protected readonly answer = resource({
     params: () => this.asked(), // undefined → idle, no request
     stream: async ({ params, abortSignal }) => {
       const state = signal<ResourceStreamItem<Answer>>({ value: { text: '', done: false } });
       // untracked: editing a task must NOT start a new (paid) AI request by itself
-      const input = { question: params.question, tasks: untracked(this.aiTasks) };
+      const input = { question: params.question, tasks: untracked(this.aiTasks), history: params.history };
       const run = streamFlow<string, string>({ url: AI_URL, input, abortSignal });
       (async () => {
         try {
@@ -68,9 +101,13 @@ export default class AssistantPage {
             text += chunk;
             state.set({ value: { text, done: false } }); // every chunk → a new value → the view updates
           }
-          state.set({ value: { text: await run.output, done: true } });
+          const final = await run.output;
+          this.messages.update((m) => [...m, { role: 'model', text: final }]); // the answer joins the history
+          state.set({ value: { text: final, done: true } });
         } catch (error) {
-          if (!abortSignal.aborted) state.set({ error: error as Error }); // aborted = a newer question replaced this one
+          if (abortSignal.aborted) return; // aborted = a newer question replaced this one
+          state.set({ error: error as Error });
+          if (!this.question()) this.question.set(params.question); // give the question back: one click on Ask to retry
         }
       })();
       return state;
@@ -89,12 +126,24 @@ export default class AssistantPage {
   }
 
   protected ask(): void {
-    this.asked.set({ question: this.question().trim(), at: Date.now() });
+    const question = this.question().trim();
+    // the history must alternate user, model, user, model: drop a question that never got an answer (an error)
+    const earlier = this.messages().at(-1)?.role === 'user' ? this.messages().slice(0, -1) : this.messages();
+    this.messages.set([...earlier, { role: 'user', text: question }]);
+    this.asked.set({ question, history: earlier.slice(-HISTORY_LIMIT), at: Date.now() });
+    this.question.set('');
   }
 
-  /** No params → the resource aborts the running stream and goes back to idle. */
+  /** No params → the resource aborts the running stream and goes back to idle. What you already saw stays in the chat. */
   protected stop(): void {
+    const partial = this.answer.hasValue() ? this.answer.value().text : '';
+    if (partial) this.messages.update((m) => [...m, { role: 'model', text: `${partial}\n\n*(stopped)*` }]);
     this.asked.set(undefined);
+  }
+
+  protected clear(): void {
+    this.asked.set(undefined);
+    this.messages.set([]);
   }
 
   /** streamFlow errors are plain Errors: "Server returned: 502: …" before the stream, "STATUS: message" during it. */
