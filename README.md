@@ -71,5 +71,6 @@ git checkout lesson-1.1
 | 1.2 | `lesson-1.2` | Streaming: Genkit `sendChunk` + `generateStream`, Angular `resource({ stream })` with `streamFlow`, a thinking timer, a Stop button that really stops Gemini (own SSE route), tests with a fake stream |
 | 1.3 | `lesson-1.3` | Gemini's Markdown rendered safely (`marked` + a pure pipe + Angular's `[innerHTML]` sanitizer), a chat history with signals (last 10 messages sent), Stop keeps the partial answer, real 429/503 status codes, `GEMINI_MODEL` |
 | 2.1 | `lesson-2.1` | An AI focus card on the Tasks page that can fail without taking anything else down: `@boundary` with conditional `@error (when …)` blocks and `$reset()`, `@defer (on idle)` so the AI code loads after the task list, readable AI error messages (`shared/ai-error.ts`), `ErrorHandler.onViewError` logging |
+| 2.2 | `lesson-2.2` | One `AiView` union for the assistant's answer area, rendered with `@switch` + `@default never;` (the `@let kind = v.kind` pattern), `AiFailure` kinds with `satisfies never` switches, and a new busy state (503): a 30 s countdown with Ask disabled |
 
 📺 Playlist: [AI Learning Stack on YouTube](https://www.youtube.com/@AILearningStack)

@@ -2,25 +2,47 @@
  * Lesson 2.1: one place that turns an AI failure into words a user can read.
  * streamFlow errors are plain Errors: "Server returned: 503: {json body}" before the stream, "STATUS: message" during it.
  * A resource wraps them: value() throws a ResourceValueError whose cause is the original error.
+ *
+ * Lesson 2.2: first sort the error into a kind (a union type), then every switch over that kind is checked by the compiler.
  */
+export type AiFailure =
+  | { kind: 'offline' } // the TaskFlow AI server is not running (502, or the network)
+  | { kind: 'limit' } // 429: today's free-tier requests are used up
+  | { kind: 'busy' } // 503: the model has too many requests right now
+  | { kind: 'invalid'; message: string } // 400: our own input check, written for people
+  | { kind: 'failed'; message?: string }; // anything else: never show internal details
+
 export function aiStatus(error: unknown): number | undefined {
   const http = /^Server returned: (\d+):/.exec(rootError(error).message);
   return http ? Number(http[1]) : undefined;
 }
 
-export function aiErrorText(error: unknown): string {
+export function aiFailure(error: unknown): AiFailure {
   const e = rootError(error);
   const status = aiStatus(e);
-  if (e instanceof TypeError || status === 502) return 'Cannot reach TaskFlow AI. Is "npm run ai" running?';
-  if (status === 429) return "Today's AI limit is used up. Try again tomorrow.";
-  if (status === 503) return 'The AI model is busy right now. Try again in a minute.';
+  if (e instanceof TypeError || status === 502) return { kind: 'offline' };
+  if (status === 429 || /^RESOURCE_EXHAUSTED/.test(e.message)) return { kind: 'limit' };
+  if (status === 503 || /^UNAVAILABLE/.test(e.message)) return { kind: 'busy' };
   if (status === 400) {
-    // our own input check (Lesson 1.2): its message is written for people
-    try { return JSON.parse(e.message.replace(/^Server returned: 400: /, '')).error.message; } catch { /* not our JSON error body */ }
+    try {
+      return { kind: 'invalid', message: JSON.parse(e.message.replace(/^Server returned: 400: /, '')).error.message };
+    } catch { /* not our JSON error body */ }
   }
-  // anything else may carry internal details (URLs, stack lines): never show those to a user
-  if (status !== undefined) return 'TaskFlow AI could not answer. Try again.';
-  return e.message.split('\n')[0] || 'TaskFlow AI could not answer.';
+  // an error event inside the stream ("UNAVAILABLE: …") has no HTTP status: its first line is safe to show
+  if (status === undefined) return { kind: 'failed', message: e.message.split('\n')[0] || undefined };
+  return { kind: 'failed' };
+}
+
+export function aiErrorText(error: unknown): string {
+  const failure = aiFailure(error);
+  switch (failure.kind) {
+    case 'offline': return 'Cannot reach TaskFlow AI. Is "npm run ai" running?';
+    case 'limit': return "Today's AI limit is used up. Try again tomorrow.";
+    case 'busy': return 'The AI model is busy right now. Try again in a minute.';
+    case 'invalid': return failure.message;
+    case 'failed': return failure.message ?? 'TaskFlow AI could not answer. Try again.';
+    default: return failure satisfies never; // a new kind without a message here = a compile error
+  }
 }
 
 /** Unwrap Angular's ResourceValueError ("Resource is currently in an error state") to the real error. */

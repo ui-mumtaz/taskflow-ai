@@ -1,4 +1,4 @@
-import { aiErrorText, aiStatus } from './ai-error';
+import { aiErrorText, aiFailure, aiStatus } from './ai-error';
 
 /** streamFlow's error for a non-200 reply, wrapped the way a resource wraps it. */
 const failed = (status: number, body: object | string) => {
@@ -24,5 +24,15 @@ describe('aiErrorText (Lesson 2.1)', () => {
       .toBe('question: String must contain at least 1 character(s)');
     expect(aiErrorText(failed(500, { error: { message: 'Failed to fetch from https://generativelanguage.googleapis.com/…' } })))
       .toBe('TaskFlow AI could not answer. Try again.');
+  });
+
+  it('sorts every error into one kind (Lesson 2.2)', () => {
+    expect(aiFailure(failed(502, '')).kind).toBe('offline');
+    expect(aiFailure(failed(429, {})).kind).toBe('limit');
+    expect(aiFailure(new Error('RESOURCE_EXHAUSTED: quota')).kind).toBe('limit'); // inside the stream
+    expect(aiFailure(failed(503, {})).kind).toBe('busy');
+    expect(aiFailure(new Error('UNAVAILABLE: high demand')).kind).toBe('busy'); // inside the stream
+    expect(aiFailure(failed(400, { error: { message: 'too long' } }))).toEqual({ kind: 'invalid', message: 'too long' });
+    expect(aiFailure(failed(500, 'secret details'))).toEqual({ kind: 'failed' });
   });
 });

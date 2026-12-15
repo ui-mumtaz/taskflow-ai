@@ -150,7 +150,7 @@ describe('AssistantPage (Lessons 1.2–1.3: streaming chat)', () => {
     vi.stubGlobal('fetch', fetchMock);
     submit();
     await flush();
-    failed.push({ error: { status: 'UNAVAILABLE', message: 'high demand' } });
+    failed.push({ error: { status: 'INTERNAL', message: 'the stream broke' } });
     await flush();
     expect((page().querySelector('input') as HTMLInputElement).value).toBe('What should I focus on today?'); // given back
     type('Try again: what should I focus on?');
@@ -177,8 +177,50 @@ describe('AssistantPage (Lessons 1.2–1.3: streaming chat)', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sse.response));
     submit();
     await flush();
-    sse.push({ error: { status: 'UNAVAILABLE', message: 'gemini-3.8-flash is currently experiencing high demand' } });
+    sse.push({ error: { status: 'INTERNAL', message: 'the stream broke' } });
     await flush();
-    expect(text('ai-error')).toBe('UNAVAILABLE: gemini-3.8-flash is currently experiencing high demand');
+    expect(text('ai-error')).toBe('INTERNAL: the stream broke');
+  });
+
+  describe('Lesson 2.2: the busy state (503)', () => {
+    const askButton = () => page().querySelector('button[type=submit]') as HTMLButtonElement;
+    /** the page's clock ticks once a second (real time), reading the fake Date */
+    const tick = async () => { await new Promise((r) => setTimeout(r, 1100)); harness.detectChanges(); };
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-16T10:00:00Z'));
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it('counts down after a 503 and keeps Ask disabled until it is over', async () => {
+      const body = JSON.stringify({ error: { status: 'UNAVAILABLE', message: 'This model is currently experiencing high demand.' } });
+      const fetchMock = vi.fn().mockResolvedValue(new Response(body, { status: 503 }));
+      vi.stubGlobal('fetch', fetchMock);
+      submit();
+      await flush();
+      expect(text('ai-busy')).toBe('The AI model is busy right now. Ask again in 30 s.');
+      expect(askButton().disabled).toBe(true); // the question is back in the box, but no new paid request yet
+      vi.setSystemTime(new Date('2026-12-16T10:00:12Z'));
+      await tick();
+      expect(text('ai-busy')).toBe('The AI model is busy right now. Ask again in 18 s.');
+      vi.setSystemTime(new Date('2026-12-16T10:00:30Z'));
+      await tick();
+      expect(text('ai-busy')).toBeUndefined();
+      expect(text('ai-error')).toBe('The AI model was busy. You can ask again now.');
+      expect(askButton().disabled).toBe(false);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('treats an UNAVAILABLE error inside the stream as busy too', async () => {
+      const sse = fakeStream();
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(sse.response));
+      submit();
+      await flush();
+      sse.push({ error: { status: 'UNAVAILABLE', message: 'gemini-3.8-flash is currently experiencing high demand' } });
+      await flush();
+      expect(text('ai-busy')).toBe('The AI model is busy right now. Ask again in 30 s.');
+      expect(text('ai-error')).toBeUndefined();
+    });
   });
 });

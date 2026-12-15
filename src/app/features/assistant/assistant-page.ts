@@ -1,7 +1,7 @@
 import { Component, DestroyRef, ResourceStreamItem, computed, inject, resource, signal, untracked } from '@angular/core';
 import { streamFlow } from 'genkit/beta/client';
 import { MarkdownPipe } from '../../shared/markdown.pipe';
-import { aiErrorText } from '../../shared/ai-error';
+import { aiErrorText, aiFailure } from '../../shared/ai-error';
 import { TaskStore } from '../tasks/task-store';
 
 /** One streamed answer: the text so far, and whether the stream has finished. */
@@ -16,12 +16,23 @@ interface ChatMessage {
   text: string;
 }
 
+/** Lesson 2.2: everything the answer area can show, as ONE union type. Each kind carries only the data it needs. */
+type AiView =
+  | { kind: 'idle' } // nothing asked, or the answer moved into the chat
+  | { kind: 'waiting'; seconds: number } // asked, no chunk yet
+  | { kind: 'streaming'; text: string } // chunks are arriving
+  | { kind: 'failed'; message: string } // the request failed: words for people (aiErrorText)
+  | { kind: 'busy'; retryIn: number }; // 503: Ask stays disabled, counting down
+
 /** Send at most the last 10 messages (5 questions + 5 answers): every one of them is paid for again as input tokens. */
 const HISTORY_LIMIT = 10;
 
 /** Markdown has no classes, and Tailwind's reset removes list bullets: style the tags from the outside. */
 const MD = '[&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:my-1 [&_p]:my-2 [&_strong]:font-semibold '
   + '[&_code]:rounded [&_code]:bg-slate-100 [&_code]:px-1 dark:[&_code]:bg-slate-800';
+
+/** After a 503, wait this long before the next (paid) try. */
+const BUSY_WAIT_MS = 30_000;
 
 const AI_URL = '/ai/summarize'; // same origin: proxy.conf.json sends /ai to the Genkit server
 
@@ -39,7 +50,7 @@ const AI_URL = '/ai/summarize'; // same origin: proxy.conf.json sends /ai to the
         <input #q class="flex-1 rounded border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
                [value]="question()" (input)="question.set(q.value)" aria-label="Your question" />
         <button type="submit" class="rounded bg-indigo-600 px-4 py-2 font-medium text-white disabled:opacity-50"
-                [disabled]="streaming() || !question().trim()">Ask</button>
+                [disabled]="!canAsk(view()) || !question().trim()">Ask</button>
         @if (streaming()) {
           <button type="button" class="rounded border border-slate-300 px-4 py-2 dark:border-slate-700" (click)="stop()">Stop</button>
         }
@@ -55,17 +66,27 @@ const AI_URL = '/ai/summarize'; // same origin: proxy.conf.json sends /ai to the
         }
       </ol>
 
-      @if (answer.error(); as error) {
-        <p class="rounded border border-red-300 bg-red-50 p-3 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
-           data-testid="ai-error">{{ errorText(error) }}</p>
-      } @else if (answer.hasValue()) {
-        @let a = answer.value();
-        @if (!a.text) {
-          <p class="text-slate-500" data-testid="ai-loading">Thinking… {{ waited() }} s</p>
-        } @else if (!a.done) {
-          <!-- the cursor goes INTO the Markdown, so it sits at the end of the last line, not under it -->
-          <div class="rounded-lg border border-slate-200 px-4 py-2 dark:border-slate-800 {{ md }}" data-testid="ai-answer" [innerHTML]="a.text + '▍' | markdown"></div>
+      <!-- Lesson 2.2: one state, one @switch. @default never = the compiler checks that every kind has a @case -->
+      @let v = view();
+      @let kind = v.kind;
+      @switch (kind) {
+        @case ('idle') {}
+        @case ('waiting') {
+          <p class="text-slate-500" data-testid="ai-loading">Thinking… {{ v.seconds }} s</p>
         }
+        @case ('streaming') {
+          <!-- the cursor goes INTO the Markdown, so it sits at the end of the last line, not under it -->
+          <div class="rounded-lg border border-slate-200 px-4 py-2 dark:border-slate-800 {{ md }}" data-testid="ai-answer" [innerHTML]="v.text + '▍' | markdown"></div>
+        }
+        @case ('failed') {
+          <p class="rounded border border-red-300 bg-red-50 p-3 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
+             data-testid="ai-error">{{ v.message }}</p>
+        }
+        @case ('busy') {
+          <p class="rounded border border-amber-300 bg-amber-50 p-3 text-amber-800 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-300"
+             data-testid="ai-busy">The AI model is busy right now. Ask again in {{ v.retryIn }} s.</p>
+        }
+        @default never;
       }
 
       @if (messages().length) {
@@ -107,6 +128,8 @@ export default class AssistantPage {
           state.set({ value: { text: final, done: true } });
         } catch (error) {
           if (abortSignal.aborted) return; // aborted = a newer question replaced this one
+          this.failedAt.set(Date.now());
+          this.now.set(Date.now()); // the countdown starts at 30, not 31
           state.set({ error: error as Error });
           if (!this.question()) this.question.set(params.question); // give the question back: one click on Ask to retry
         }
@@ -116,6 +139,40 @@ export default class AssistantPage {
   });
 
   protected readonly streaming = computed(() => this.answer.hasValue() && !this.answer.value().done);
+
+  /** The answer resource + the clock → one AiView. The template only switches on view().kind. */
+  protected readonly view = computed<AiView>(() => {
+    const error = this.answer.error();
+    if (error) {
+      if (aiFailure(error).kind === 'busy') {
+        const retryIn = Math.ceil((this.failedAt() + BUSY_WAIT_MS - this.now()) / 1000);
+        return retryIn > 0 ? { kind: 'busy', retryIn } : { kind: 'failed', message: 'The AI model was busy. You can ask again now.' };
+      }
+      return { kind: 'failed', message: aiErrorText(error) };
+    }
+    if (!this.answer.hasValue()) return { kind: 'idle' };
+    const a = this.answer.value();
+    if (a.done) return { kind: 'idle' };
+    return a.text ? { kind: 'streaming', text: a.text } : { kind: 'waiting', seconds: this.waited() };
+  });
+
+  /** May the user send a question now? A switch over every kind: forget one and the build fails. */
+  protected canAsk(view: AiView): boolean {
+    switch (view.kind) {
+      case 'idle':
+      case 'failed':
+        return true;
+      case 'waiting':
+      case 'streaming':
+      case 'busy':
+        return false;
+      default:
+        return view satisfies never;
+    }
+  }
+
+  /** When the last request failed: the busy countdown starts here. */
+  private readonly failedAt = signal(0);
 
   /** Seconds since Ask, ticking once a second while we wait for the first chunk. */
   private readonly now = signal(Date.now());
@@ -146,7 +203,4 @@ export default class AssistantPage {
     this.asked.set(undefined);
     this.messages.set([]);
   }
-
-  /** Lesson 2.1: the same words as the AI card on the Tasks page. */
-  protected readonly errorText = aiErrorText;
 }
