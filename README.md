@@ -72,5 +72,6 @@ git checkout lesson-1.1
 | 1.3 | `lesson-1.3` | Gemini's Markdown rendered safely (`marked` + a pure pipe + Angular's `[innerHTML]` sanitizer), a chat history with signals (last 10 messages sent), Stop keeps the partial answer, real 429/503 status codes, `GEMINI_MODEL` |
 | 2.1 | `lesson-2.1` | An AI focus card on the Tasks page that can fail without taking anything else down: `@boundary` with conditional `@error (when …)` blocks and `$reset()`, `@defer (on idle)` so the AI code loads after the task list, readable AI error messages (`shared/ai-error.ts`), `ErrorHandler.onViewError` logging |
 | 2.2 | `lesson-2.2` | One `AiView` union for the assistant's answer area, rendered with `@switch` + `@default never;` (the `@let kind = v.kind` pattern), `AiFailure` kinds with `satisfies never` switches, and a new busy state (503): a 30 s countdown with Ask disabled |
+| 2.3 | `lesson-2.3` | AI title suggestions while you type: `debounced()` (experimental) waits for a pause, `resource({ params: ({ chain }) => … })` waits with it, a new draft aborts the old request, 3+ words only, "Use it" fills the title. A second, cheap Genkit flow (`/ai/suggest-title`, thinking MINIMAL) |
 
 📺 Playlist: [AI Learning Stack on YouTube](https://www.youtube.com/@AILearningStack)

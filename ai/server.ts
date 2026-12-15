@@ -1,5 +1,5 @@
-// TaskFlow AI server (Lessons 1.1–1.3): one streaming Genkit flow behind Express, with chat history.
-//   npm run ai  → http://localhost:3400/ai/summarize
+// TaskFlow AI server (Lessons 1.1–2.3): a streaming Genkit flow behind Express, with chat history, and a title helper.
+//   npm run ai  → http://localhost:3400/ai/summarize · /ai/suggest-title
 // The Gemini key is read from .env (GEMINI_API_KEY). It never reaches the browser.
 import express from 'express';
 import { GenkitError, genkit, z } from 'genkit';
@@ -59,6 +59,27 @@ export const summarizeTasks = ai.defineFlow(
   },
 );
 
+// Lesson 2.3: turn a rough draft ("fix login safari thing") into one clear task title. Short in, short out: cheap.
+const DraftSchema = z.object({ draft: z.string().trim().min(3).max(80) });
+
+export const suggestTitle = ai.defineFlow(
+  { name: 'suggestTitle', inputSchema: DraftSchema, outputSchema: z.string() },
+  async ({ draft }, { abortSignal }) => {
+    const started = Date.now();
+    const { text, usage } = await ai.generate({
+      model: googleAI.model(MODEL),
+      system: 'You rewrite rough to-do notes into ONE clear, actionable task title. Start with a verb. At most 60 characters. Plain text only: no quotes, no Markdown, no full stop.',
+      prompt: draft,
+      // a 4-word title needs no reasoning: LOW spent 183 thinking tokens (and 40 s) on "Fix Safari login bug"
+      config: { thinkingConfig: { thinkingLevel: 'MINIMAL' } },
+      abortSignal,
+    });
+    const title = text.trim().replace(/^["']|["'.]$/g, '').slice(0, 80);
+    console.log(`suggest-title "${draft}" → "${title}" in ${Date.now() - started} ms`, usage);
+    return title;
+  },
+);
+
 // Lesson 1.3: pass Gemini's real problem on. A rate limit is a 429, not "our server crashed" (500).
 const HTTP_STATUS: Record<string, number> = { INVALID_ARGUMENT: 400, RESOURCE_EXHAUSTED: 429, UNAVAILABLE: 503 };
 
@@ -92,6 +113,28 @@ app.post('/ai/summarize', async (req, res) => {
     send({ error: { status, message } }); // the stream already started: report the error as an event
   }
   res.end();
+});
+
+// Lesson 2.3: one short answer, no streaming. The browser aborts the fetch when the user types on: we stop too.
+let suggestRequests = 0;
+app.post('/ai/suggest-title', async (req, res) => {
+  const n = ++suggestRequests;
+  const abort = new AbortController();
+  res.on('close', () => { if (!res.writableFinished) { abort.abort(); console.log(`suggest-title #${n} aborted by the client`); } });
+  const input = DraftSchema.safeParse(req.body?.data);
+  if (!input.success) {
+    const message = input.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    res.status(400).json({ error: { status: 'INVALID_ARGUMENT', message } });
+    return;
+  }
+  console.log(`suggest-title #${n}: "${input.data.draft}"`);
+  try {
+    res.json({ result: await suggestTitle(input.data, { abortSignal: abort.signal }) });
+  } catch (e) {
+    if (abort.signal.aborted) return;
+    const status = e instanceof GenkitError ? e.status : 'INTERNAL';
+    res.status(HTTP_STATUS[status] ?? 500).json({ error: { status, message: e instanceof Error ? e.message : String(e) } });
+  }
 });
 
 app.listen(3400, () => console.log(`TaskFlow AI on http://localhost:3400 (${MODEL})`));

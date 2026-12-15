@@ -5,6 +5,7 @@ import { TaskStore, messageOf } from './task-store';
 import { TaskItem } from './task-item';
 import { titleRules } from './task-rules';
 import { AiFocusCard } from '../assistant/ai-focus-card';
+import { AiTitleHint } from '../assistant/ai-title-hint';
 import { aiErrorText, aiStatus } from '../../shared/ai-error';
 
 export type TaskFilter = 'all' | 'open' | 'done';
@@ -12,7 +13,7 @@ const FILTERS: TaskFilter[] = ['all', 'open', 'done'];
 
 @Component({
   selector: 'app-task-list-page',
-  imports: [RouterLink, RouterLinkActive, TaskItem, FormField, FormRoot, AiFocusCard],
+  imports: [RouterLink, RouterLinkActive, TaskItem, FormField, FormRoot, AiFocusCard, AiTitleHint],
   template: `
     <h1 class="text-2xl font-bold">Tasks</h1>
     <p class="mt-1 text-sm text-slate-600 dark:text-slate-400" data-testid="counts">
@@ -45,6 +46,8 @@ const FILTERS: TaskFilter[] = ['all', 'open', 'done'];
           {{ addForm().submitting() ? 'Adding…' : 'Add' }}
         </button>
       </div>
+      <!-- Lesson 2.3: a clearer title, suggested after you pause typing (debounced) -->
+      <app-ai-title-hint [draft]="draft().title" (use)="useTitle($event)" />
       @if (addForm.title().touched()) {
         @for (e of addForm.title().errors(); track e.kind) {
           <p class="mt-1 text-sm text-rose-600" data-testid="title-error">{{ e.message }}</p>
@@ -118,6 +121,11 @@ export default class TaskListPage {
   protected readonly aiErrorText = aiErrorText;
 
   protected readonly draft = signal({ title: '' });
+
+  /** Lesson 2.3: the user took the AI's title. They can still edit it before Add. */
+  protected useTitle(title: string): void {
+    this.draft.set({ title });
+  }
 
   protected readonly addForm = form(
     this.draft,
