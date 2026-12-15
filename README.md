@@ -70,5 +70,6 @@ git checkout lesson-1.1
 | 1.1 | `lesson-1.1` | Why AI-native, the architecture, this repo, a lazy `/assistant` route, a Genkit server, the first Gemini call, and four real errors fixed (CORS, missing key, wrong model name, too much data) |
 | 1.2 | `lesson-1.2` | Streaming: Genkit `sendChunk` + `generateStream`, Angular `resource({ stream })` with `streamFlow`, a thinking timer, a Stop button that really stops Gemini (own SSE route), tests with a fake stream |
 | 1.3 | `lesson-1.3` | Gemini's Markdown rendered safely (`marked` + a pure pipe + Angular's `[innerHTML]` sanitizer), a chat history with signals (last 10 messages sent), Stop keeps the partial answer, real 429/503 status codes, `GEMINI_MODEL` |
+| 2.1 | `lesson-2.1` | An AI focus card on the Tasks page that can fail without taking anything else down: `@boundary` with conditional `@error (when …)` blocks and `$reset()`, `@defer (on idle)` so the AI code loads after the task list, readable AI error messages (`shared/ai-error.ts`), `ErrorHandler.onViewError` logging |
 
 📺 Playlist: [AI Learning Stack on YouTube](https://www.youtube.com/@AILearningStack)

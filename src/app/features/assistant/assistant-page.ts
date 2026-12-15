@@ -1,6 +1,7 @@
 import { Component, DestroyRef, ResourceStreamItem, computed, inject, resource, signal, untracked } from '@angular/core';
 import { streamFlow } from 'genkit/beta/client';
 import { MarkdownPipe } from '../../shared/markdown.pipe';
+import { aiErrorText } from '../../shared/ai-error';
 import { TaskStore } from '../tasks/task-store';
 
 /** One streamed answer: the text so far, and whether the stream has finished. */
@@ -146,13 +147,6 @@ export default class AssistantPage {
     this.messages.set([]);
   }
 
-  /** streamFlow errors are plain Errors: "Server returned: 502: …" before the stream, "STATUS: message" during it. */
-  protected errorText(error: Error): string {
-    const http = /^Server returned: (\d+): ([\s\S]*)$/.exec(error.message);
-    if (error instanceof TypeError || http?.[1] === '502') return 'Cannot reach TaskFlow AI. Is "npm run ai" running?';
-    if (http) {
-      try { return JSON.parse(http[2]).error.message; } catch { /* not our JSON error body */ }
-    }
-    return error.message.split('\n')[0] || 'TaskFlow AI could not answer.';
-  }
+  /** Lesson 2.1: the same words as the AI card on the Tasks page. */
+  protected readonly errorText = aiErrorText;
 }

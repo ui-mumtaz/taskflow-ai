@@ -4,18 +4,39 @@ import { RouterLink, RouterLinkActive } from '@angular/router';
 import { TaskStore, messageOf } from './task-store';
 import { TaskItem } from './task-item';
 import { titleRules } from './task-rules';
+import { AiFocusCard } from '../assistant/ai-focus-card';
+import { aiErrorText, aiStatus } from '../../shared/ai-error';
 
 export type TaskFilter = 'all' | 'open' | 'done';
 const FILTERS: TaskFilter[] = ['all', 'open', 'done'];
 
 @Component({
   selector: 'app-task-list-page',
-  imports: [RouterLink, RouterLinkActive, TaskItem, FormField, FormRoot],
+  imports: [RouterLink, RouterLinkActive, TaskItem, FormField, FormRoot, AiFocusCard],
   template: `
     <h1 class="text-2xl font-bold">Tasks</h1>
     <p class="mt-1 text-sm text-slate-600 dark:text-slate-400" data-testid="counts">
       {{ store.openCount() }} open · {{ store.doneCount() }} done · {{ store.total() }} total
     </p>
+
+    <!-- Lesson 2.1: the AI is an extra. If the card throws while rendering, only the card is replaced. -->
+    @boundary {
+      <!-- @defer: marked + the Genkit client download after the page is idle, not with the task list -->
+      @defer (on idle) {
+        <app-ai-focus-card />
+      } @placeholder {
+        <div class="mt-4 h-[66px] rounded-md border border-indigo-200 bg-indigo-50 dark:border-indigo-900 dark:bg-indigo-950"></div>
+      }
+    } @error (when isRateLimit($error)) {
+      <p class="mt-4 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="ai-focus-limit">
+        ✨ AI focus is resting: today's AI limit is used up. Your tasks work as always.
+      </p>
+    } @error (let error = $error) {
+      <div class="mt-4 flex items-center justify-between gap-3 rounded-md border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300" data-testid="ai-focus-error">
+        <span>✨ {{ aiErrorText(error) }}</span>
+        <button type="button" class="rounded-md border border-rose-300 px-3 py-1" (click)="$reset()">Try again</button>
+      </div>
+    }
 
     <form class="mt-4" [formRoot]="addForm" data-testid="add-form">
       <div class="flex gap-2">
@@ -89,6 +110,12 @@ export default class TaskListPage {
   protected readonly emptyText = computed(() =>
     this.store.total() === 0 ? 'No tasks yet. Add your first one above.' : `No ${this.active()} tasks.`,
   );
+
+  /** Lesson 2.1: a 429 from our AI server (Lesson 1.3) means the daily limit: a retry button would only fail again. */
+  protected isRateLimit(error: unknown): boolean {
+    return aiStatus(error) === 429;
+  }
+  protected readonly aiErrorText = aiErrorText;
 
   protected readonly draft = signal({ title: '' });
 
