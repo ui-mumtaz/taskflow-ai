@@ -1,4 +1,4 @@
-// TaskFlow AI server (Lessons 1.1–1.2): one streaming Genkit flow behind Express.
+// TaskFlow AI server (Lessons 1.1–1.3): one streaming Genkit flow behind Express, with chat history.
 //   npm run ai  → http://localhost:3400/ai/summarize
 // The Gemini key is read from .env (GEMINI_API_KEY). It never reaches the browser.
 import express from 'express';
@@ -12,10 +12,20 @@ if (!process.env.GEMINI_API_KEY) {
 
 const ai = genkit({ plugins: [googleAI()] });
 
+// Lesson 1.3: the free tier allows 20 requests per day PER MODEL. GEMINI_MODEL switches models without a code change.
+const MODEL = process.env.GEMINI_MODEL ?? 'gemini-3.8-flash';
+
 // Limits = cost control: every character we send to Gemini is paid for as input tokens.
 const TaskSchema = z.object({ title: z.string().max(200), notes: z.string().max(300), done: z.boolean() });
 
-const InputSchema = z.object({ tasks: z.array(TaskSchema).max(100), question: z.string().min(1).max(500) });
+// Lesson 1.3: the earlier turns of the chat. The model has no memory: we send them with every question.
+const MessageSchema = z.object({ role: z.enum(['user', 'model']), text: z.string().max(4000) });
+
+const InputSchema = z.object({
+  tasks: z.array(TaskSchema).max(100),
+  question: z.string().min(1).max(500),
+  history: z.array(MessageSchema).max(20).default([]), // a hard cap: a long chat must not grow the bill forever
+});
 
 export const summarizeTasks = ai.defineFlow(
   {
@@ -24,13 +34,14 @@ export const summarizeTasks = ai.defineFlow(
     outputSchema: z.string(),
     streamSchema: z.string(), // each chunk is a piece of the answer's text
   },
-  async ({ tasks, question }, { sendChunk, abortSignal }) => {
+  async ({ tasks, question, history }, { sendChunk, abortSignal }) => {
     const list = tasks.map((t) => `- [${t.done ? 'x' : ' '}] ${t.title}${t.notes ? ` (${t.notes})` : ''}`).join('\n');
-    console.log(`prompt: ${tasks.length} tasks, ${list.length} characters`);
+    console.log(`prompt: ${tasks.length} tasks, ${list.length} characters, ${history.length} history messages`);
     const started = Date.now();
     const { stream, response } = ai.generateStream({
-      model: googleAI.model('gemini-3.8-flash'),
-      system: 'You are TaskFlow AI, a friendly assistant inside a task manager. Answer in at most 5 short bullet points. Only use the tasks you are given.',
+      model: googleAI.model(MODEL),
+      system: 'You are TaskFlow AI, a friendly assistant inside a task manager. Answer in Markdown, in at most 5 short bullet points. Only use the tasks you are given.',
+      messages: history.map((m) => ({ role: m.role, content: [{ text: m.text }] })), // the conversation so far
       prompt: `My tasks ([x] = done):\n${list}\n\n${question}`,
       config: { thinkingConfig: { thinkingLevel: 'LOW' } }, // a summary needs no deep reasoning
       abortSignal, // the browser went away (Stop, new question, closed tab) → stop paying for tokens
@@ -47,6 +58,9 @@ export const summarizeTasks = ai.defineFlow(
     return done.text;
   },
 );
+
+// Lesson 1.3: pass Gemini's real problem on. A rate limit is a 429, not "our server crashed" (500).
+const HTTP_STATUS: Record<string, number> = { INVALID_ARGUMENT: 400, RESOURCE_EXHAUSTED: 429, UNAVAILABLE: 503 };
 
 const app = express();
 app.use(express.json());
@@ -74,10 +88,10 @@ app.post('/ai/summarize', async (req, res) => {
     if (abort.signal.aborted) return; // nobody is listening any more
     const status = e instanceof GenkitError ? e.status : 'INTERNAL';
     const message = e instanceof Error ? e.message : String(e);
-    if (!res.headersSent) { res.status(status === 'INVALID_ARGUMENT' ? 400 : 500).json({ error: { status, message } }); return; }
+    if (!res.headersSent) { res.status(HTTP_STATUS[status] ?? 500).json({ error: { status, message } }); return; }
     send({ error: { status, message } }); // the stream already started: report the error as an event
   }
   res.end();
 });
 
-app.listen(3400, () => console.log('TaskFlow AI on http://localhost:3400'));
+app.listen(3400, () => console.log(`TaskFlow AI on http://localhost:3400 (${MODEL})`));
