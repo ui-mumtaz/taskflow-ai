@@ -7,12 +7,15 @@
 //   POST /api/auth/refresh {refreshToken}     → a NEW pair (the old refresh token stops working)
 //   GET  /api/auth/me                         → {id, username, name}
 // Access tokens live TOKEN_SECONDS (default 300). POST /api/dev/expire ends every access token now.
+// AI 4.1: agent tokens for MCP servers and other agents. Logged in, POST /api/auth/agent-tokens {scope: "read"}
+//   → {agentToken: "tfa_…"} ONCE. Long-lived, revocable (DELETE /api/auth/agent-tokens), and a "read" token can only GET.
+//   Only a SHA-256 hash is stored (server/agent-tokens.json, git-ignored), like a password.
 // 19.8: node server/api.mjs --app dist/task-manager/browser → ALSO serves the built app on the same port:
 //   /api/... → the API, a real file → that file, any other path (/board, /tasks/t2) → index.html.
 import { createServer } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync, existsSync, copyFileSync, statSync } from 'node:fs';
 
 const PORT = Number(process.env.PORT ?? 3000);
@@ -59,15 +62,27 @@ function issue(user) {
   return { accessToken: `${body}.${sign(body)}`, refreshToken };
 }
 
-/** The user behind "Authorization: Bearer …", or null. */
+// --- agent tokens (AI 4.1): random, long-lived, stored as a hash, scoped ---
+const AGENTS = new URL('./agent-tokens.json', import.meta.url);
+let agentTokens = existsSync(AGENTS) ? JSON.parse(readFileSync(AGENTS, 'utf8')) : []; // [{hash, userId, scope, createdAt}]
+const saveAgents = () => { try { writeFileSync(AGENTS, JSON.stringify(agentTokens, null, 2)); } catch { /* read-only: memory only */ } };
+const hashOf = (token) => createHash('sha256').update(token).digest('hex');
+
+/** The user behind "Authorization: Bearer …" (with .scope: 'all' for a login, 'read' for a read-only agent token), or null. */
 function userOf(req) {
   const [kind, token] = (req.headers.authorization ?? '').split(' ');
   if (kind !== 'Bearer' || !token) return null;
+  if (token.startsWith('tfa_')) {
+    const found = agentTokens.find((a) => a.hash === hashOf(token));
+    const user = found && USERS.find((u) => u.id === found.userId);
+    return user ? { ...user, scope: found.scope, agent: true } : null;
+  }
   const [h, p, sig] = token.split('.');
   if (!sig || sign(`${h}.${p}`) !== sig) return null;
   const { sub, gen, exp } = JSON.parse(Buffer.from(p, 'base64url').toString());
   if (exp * 1000 <= Date.now() || gen !== generation) return null;
-  return USERS.find((u) => u.id === sub) ?? null;
+  const user = USERS.find((u) => u.id === sub);
+  return user ? { ...user, scope: 'all', agent: false } : null;
 }
 
 function send(res, status, body) {
@@ -118,6 +133,21 @@ export async function handle(req, res) {
         refreshTokens.delete(refreshToken); // rotation: each refresh token works once
         return send(res, 200, issue(USERS.find((u) => u.id === userId)));
       }
+      if (id === 'agent-tokens' && (req.method === 'POST' || req.method === 'DELETE')) {
+        const user = userOf(req);
+        if (!user) return send(res, 401, { message: 'Please log in.' });
+        if (user.agent) return send(res, 403, { message: 'An agent token cannot manage agent tokens.' });
+        if (req.method === 'DELETE') {
+          const before = agentTokens.length;
+          agentTokens = agentTokens.filter((a) => a.userId !== user.id); saveAgents();
+          return send(res, 200, { revoked: before - agentTokens.length });
+        }
+        const { scope = 'read' } = await readBody(req);
+        if (scope !== 'read') return send(res, 400, { message: 'Only read-only agent tokens exist so far.' });
+        const agentToken = 'tfa_' + randomBytes(24).toString('base64url');
+        agentTokens.push({ hash: hashOf(agentToken), userId: user.id, scope, createdAt: Date.now() }); saveAgents();
+        return send(res, 201, { agentToken, scope }); // shown ONCE: we only keep the hash
+      }
       if (req.method === 'GET' && id === 'me') {
         const user = userOf(req);
         return user ? send(res, 200, { id: user.id, username: user.username, name: user.name }) : send(res, 401, { message: 'Please log in.' });
@@ -130,7 +160,8 @@ export async function handle(req, res) {
 
   if (resource !== 'tasks') return send(res, 404, { message: 'Not found' });
   const user = userOf(req);
-  if (!user) return send(res, 401, { message: 'Please log in.' });
+  if (!user) return send(res, 401, { message: (req.headers.authorization ?? '').includes('tfa_') ? 'Unknown or revoked agent token.' : 'Please log in.' });
+  if (user.scope === 'read' && req.method !== 'GET') return send(res, 403, { message: 'This agent token can only read.' });
   const mine = tasks.filter((t) => t.owner === user.id);
 
   if (req.method !== 'GET' && failNext > 0) { failNext--; return send(res, 500, { message: 'The server could not save that.' }); }

@@ -11,7 +11,10 @@
     "prod": "ng build && node server/api.mjs --app dist/task-manager/browser",
     "hosting": "ng build --configuration production,hosting && firebase emulators:start --only hosting --project demo-taskflow",
     "api:hosting": "node server/api.mjs --cors http://127.0.0.1:5000",
-    "ai": "tsx watch --env-file-if-exists=.env ai/server.ts"
+    "ai": "tsx watch --env-file-if-exists=.env ai/server.ts",
+    "mcp": "tsx --env-file-if-exists=.env mcp/server.mts",
+    "mcp:try": "tsx --env-file-if-exists=.env mcp/try-server.mts",
+    "ask": "tsx --env-file-if-exists=.env ai/ask.mts"
   },
   "private": true,
   "packageManager": "npm@10.9.9",
@@ -25,6 +28,8 @@
     "@angular/router": "^22.3.0",
     "@genkit-ai/express": "^1.45.0",
     "@genkit-ai/google-genai": "^1.45.0",
+    "@genkit-ai/mcp": "^1.45.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "express": "^5.3.0",
     "genkit": "^1.45.0",
     "marked": "^18.4.2",
