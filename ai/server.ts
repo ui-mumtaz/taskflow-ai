@@ -1,10 +1,11 @@
-// TaskFlow AI server (Lessons 1.1–3.1): a streaming Genkit flow behind Express, with chat history, a title helper,
-// and "Plan my week": one sentence in, a checked list of tasks out.
+// TaskFlow AI server (Lessons 1.1–3.2): a streaming Genkit flow behind Express, with chat history, a title helper,
+// and "Plan my week": one sentence in, a checked list of tasks out. Lesson 3.2: Gemini reads your open tasks first (a tool).
 //   npm run ai  → http://localhost:3400/ai/summarize · /ai/suggest-title · /ai/plan-week
 // The Gemini key is read from .env (GEMINI_API_KEY). It never reaches the browser.
 import express from 'express';
 import { GenkitError, genkit, z } from 'genkit';
 import { googleAI } from '@genkit-ai/google-genai';
+import { dropKnown } from './plan-check';
 
 if (!process.env.GEMINI_API_KEY) {
   console.error('GEMINI_API_KEY is missing. Copy .env.example to .env and paste your key from https://aistudio.google.com/apikey');
@@ -91,30 +92,65 @@ const PlannedTaskSchema = z.object({
   day: z.enum(DAYS).describe('The day the task belongs to. Anytime if the text names no day'),
 });
 
-const PlanSchema = z.object({ tasks: z.array(PlannedTaskSchema).min(1).max(8) });
+// Lesson 3.2: tasks may be empty now: everything in the sentence can already be on the list.
+const PlanSchema = z.object({
+  tasks: z.array(PlannedTaskSchema).max(8),
+  alreadyHave: z.array(z.string()).max(8)
+    .describe('Exact titles from listOpenTasks that the text asks for again. Never plan these as new tasks'),
+});
 
 const PlanInputSchema = z.object({ text: z.string().trim().min(10).max(500) });
 
+// Lesson 3.2: the task API, called with the USER's token. The AI server has no access of its own.
+const TASKS_API = process.env.TASKS_API ?? 'http://localhost:3000/api';
+
+// A tool = a function Gemini may ask us to run. Read-only, titles only: the smallest thing that does the job.
+export const listOpenTasks = ai.defineTool(
+  {
+    name: 'listOpenTasks',
+    description: "Lists the user's open TaskFlow tasks (titles only). Call it before planning, so you never plan a task the user already has.",
+    inputSchema: z.object({}),
+    outputSchema: z.array(z.string()),
+  },
+  async (_input, { context }) => {
+    const res = await fetch(`${TASKS_API}/tasks`, { headers: { Authorization: context.auth?.authorization ?? '' } });
+    if (!res.ok) throw new GenkitError({ status: 'UNAVAILABLE', message: `The task list answered ${res.status}.` });
+    const tasks = (await res.json()) as { title: string; done: boolean }[];
+    const open = tasks.filter((t) => !t.done).map((t) => t.title);
+    console.log(`tool listOpenTasks: ${open.length} open tasks`);
+    return open;
+  },
+);
+
 export const planWeek = ai.defineFlow(
   { name: 'planWeek', inputSchema: PlanInputSchema, outputSchema: PlanSchema },
-  async ({ text }, { abortSignal }) => {
+  async ({ text }, { abortSignal, context }) => {
     const started = Date.now();
-    const { output, usage } = await ai.generate({
+    const { output, usage, messages } = await ai.generate({
       model: googleAI.model(MODEL),
-      system: 'You turn a person\'s plans for the week into separate tasks. One task per thing to do. Never invent tasks.',
+      system: 'You turn a person\'s plans for the week into separate tasks. One task per thing to do. Never invent tasks. ' +
+        'First call listOpenTasks. Anything the user already has goes into alreadyHave, with its existing title, not into tasks.',
       prompt: text,
+      tools: [listOpenTasks],
+      maxTurns: 2, // one tool round, then the answer: a loop can't run up the bill
       output: { schema: PlanSchema },
       config: { thinkingConfig: { thinkingLevel: 'MINIMAL' } },
+      context, // the user's token travels with the request, down to the tool
       abortSignal,
     });
     if (!output) throw new GenkitError({ status: 'INTERNAL', message: 'The model returned no plan.' });
-    console.log(`plan-week: ${output.tasks.length} tasks in ${Date.now() - started} ms`, usage);
-    return output;
+    const parts = messages.flatMap((m) => m.content);
+    const toolCalls = parts.filter((p) => p.toolRequest).map((p) => p.toolRequest!.name);
+    // what the tool really returned is in the conversation: check the answer against it
+    const open = parts.flatMap((p) => (p.toolResponse?.name === 'listOpenTasks' ? (p.toolResponse.output as string[]) : []));
+    const plan = dropKnown(output, open);
+    console.log(`plan-week: model ${output.tasks.length} new / ${output.alreadyHave.length} already there → checked ${plan.tasks.length} / ${plan.alreadyHave.length}, tools [${toolCalls}] in ${Date.now() - started} ms`, usage);
+    return plan;
   },
 );
 
 // Lesson 1.3: pass Gemini's real problem on. A rate limit is a 429, not "our server crashed" (500).
-const HTTP_STATUS: Record<string, number> = { INVALID_ARGUMENT: 400, RESOURCE_EXHAUSTED: 429, UNAVAILABLE: 503 };
+const HTTP_STATUS: Record<string, number> = { INVALID_ARGUMENT: 400, UNAUTHENTICATED: 401, RESOURCE_EXHAUSTED: 429, UNAVAILABLE: 503 };
 
 const app = express();
 app.use(express.json());
@@ -180,8 +216,15 @@ app.post('/ai/plan-week', async (req, res) => {
     res.status(400).json({ error: { status: 'INVALID_ARGUMENT', message } });
     return;
   }
+  // Lesson 3.2: check the login BEFORE paying for a model call. A 401 lets the app refresh its token and retry.
+  const authorization = req.headers.authorization ?? '';
+  const me = await fetch(`${TASKS_API}/auth/me`, { headers: { Authorization: authorization } }).catch(() => null);
+  if (!me?.ok) {
+    res.status(me ? 401 : 503).json({ error: { status: me ? 'UNAUTHENTICATED' : 'UNAVAILABLE', message: me ? 'Log in again to plan your week.' : 'The task server is not running.' } });
+    return;
+  }
   try {
-    res.json({ result: await planWeek(input.data, { abortSignal: abort.signal }) });
+    res.json({ result: await planWeek(input.data, { abortSignal: abort.signal, context: { auth: { authorization } } }) });
   } catch (e) {
     if (abort.signal.aborted) return;
     const status = e instanceof GenkitError ? e.status : 'INTERNAL';

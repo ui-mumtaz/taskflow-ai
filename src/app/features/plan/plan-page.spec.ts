@@ -14,11 +14,12 @@ const REAL_PLAN = {
       { title: 'Call mom', notes: 'This weekend', day: 'Saturday' },
       { title: 'Buy a birthday gift for Sam', notes: '', day: 'Anytime' },
     ],
+    alreadyHave: [],
   },
 };
 const SENTENCE = 'dentist on tuesday at 4, finish the quarterly report by friday, call mom this weekend, and buy a birthday gift for sam';
 
-describe('Plan my week (Lesson 3.1: structured output + httpResource parse)', () => {
+describe('Plan my week (Lessons 3.1–3.2: structured output, httpResource parse, a tool)', () => {
   let harness: RouterTestingHarness;
   const page = () => harness.routeNativeElement!;
   const el = <T extends Element>(id: string) => page().querySelector(`[data-testid=${id}]`) as T | null;
@@ -72,6 +73,35 @@ describe('Plan my week (Lesson 3.1: structured output + httpResource parse)', ()
     expect(text('plan-add')).toBe('Add 4 tasks');
   });
 
+  it('lists what you already have, and adds only the new tasks (Lesson 3.2: the listOpenTasks tool)', async () => {
+    write('This week: call the bank about my lost card, finish the Angular slides by Wednesday, and book a dentist appointment for Thursday at 10.');
+    await planIt();
+    // Gemini's real answer after it called listOpenTasks (evidence 86)
+    await answer({ result: {
+      tasks: [{ title: 'Book a dentist appointment', notes: 'At 10 AM', day: 'Thursday' }],
+      alreadyHave: ['call bank about lost card', 'Finish the angular slides'],
+    } });
+    const already = [...page().querySelectorAll('[data-testid=plan-already] li')].map((li) => li.textContent);
+    expect(already).toEqual(['call bank about lost card', 'Finish the angular slides']);
+    expect(text('plan-add')).toBe('Add 1 task');
+
+    el<HTMLButtonElement>('plan-add')!.click();
+    await flush();
+    const save = httpTesting().expectOne('/api/tasks');
+    expect(save.request.body).toEqual({ title: 'Book a dentist appointment', notes: 'Thursday · At 10 AM' });
+    save.flush({ id: 'p1', title: 'Book a dentist appointment', notes: 'Thursday · At 10 AM', done: false, createdAt: 11 });
+    await flush();
+    expect(text('plan-added')).toBe('Added 1 task. See them');
+  });
+
+  it('says so when everything is already on your list', async () => {
+    write('finish the angular slides and call the bank');
+    await planIt();
+    await answer({ result: { tasks: [], alreadyHave: ['Finish the angular slides', 'call bank about lost card'] } });
+    expect(text('plan-nothing-new')).toBe("Nothing new to add: it's all on your list.");
+    expect(el('plan-add')).toBeNull();
+  });
+
   it('adds only the checked tasks, in order, with the day in the notes', async () => {
     write(SENTENCE);
     await planIt();
@@ -105,7 +135,7 @@ describe('Plan my week (Lesson 3.1: structured output + httpResource parse)', ()
     write(SENTENCE);
     await planIt();
     // the naive prompt's real drift (evidence 70): "Weekend" and null are not days
-    await answer({ result: { tasks: [{ title: 'Call mom', notes: '', day: 'Weekend' }] } });
+    await answer({ result: { tasks: [{ title: 'Call mom', notes: '', day: 'Weekend' }], alreadyHave: [] } });
     expect(text('plan-error')).toBe('✨ TaskFlow AI sent an answer in the wrong shape. Try again.');
     expect(el('plan-add')).toBeNull(); // nothing half-valid reaches the Add button
   });
@@ -158,7 +188,7 @@ describe('Plan my week (Lesson 3.1: structured output + httpResource parse)', ()
       { title: 'Go to the gym', notes: 'Evening', day: 'Monday' },
       { title: 'Go to the gym', notes: 'Evening', day: 'Thursday' },
       { title: 'Call mom', notes: '', day: 'Anytime' },
-    ] } });
+    ], alreadyHave: [] } });
     const titles = [...page().querySelectorAll('[data-testid=plan-title]')].map((t) => t.textContent);
     expect(titles).toEqual(['Go to the gym (Monday)', 'Go to the gym (Thursday)', 'Call mom']);
 

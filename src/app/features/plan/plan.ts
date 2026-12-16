@@ -16,7 +16,9 @@ export const PlanSchema = z.object({
         day: z.enum(DAYS),
       }),
     )
-    .check(z.minLength(1), z.maxLength(8)),
+    .check(z.maxLength(8)), // Lesson 3.2: can be empty: everything may already be on your list
+  /** Lesson 3.2: what the sentence asks for that you already have (titles from the listOpenTasks tool). */
+  alreadyHave: z.array(z.string()).check(z.maxLength(8)),
 });
 
 /** The type comes from the schema: one source of truth, no hand-written interface to forget. */

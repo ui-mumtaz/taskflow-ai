@@ -14,7 +14,10 @@ export class TokenStore {
   readonly token = signal<string | null>(null);
 }
 
-/** True for /api and /api/…, never for another site (and not for /apix). */
+/** Lesson 3.2: our AI server. It reads your tasks WITH your token, so it gets the token too. */
+export const AI = '/ai';
+
+/** True for /api, /ai and what's under them, never for another site (and not for /apix). */
 export function isOurApi(url: string): boolean {
-  return url === API || url.startsWith(API + '/');
+  return [API, AI].some((base) => url === base || url.startsWith(base + '/'));
 }

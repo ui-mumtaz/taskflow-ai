@@ -15,7 +15,7 @@ interface DayGroup {
 type PlanView =
   | { kind: 'idle' }
   | { kind: 'planning' }
-  | { kind: 'ready'; groups: DayGroup[] }
+  | { kind: 'ready'; groups: DayGroup[]; alreadyHave: string[] }
   | { kind: 'failed'; message: string };
 
 /** Shorter than this, there is nothing to plan: the button stays disabled (the server says 400 too). */
@@ -47,6 +47,17 @@ export const MIN_PLAN_CHARS = 10;
           <p class="text-slate-500" data-testid="plan-planning">✨ Planning your week…</p>
         }
         @case ('ready') {
+          @if (v.alreadyHave.length) {
+            <div class="rounded border border-slate-300 p-3 text-sm dark:border-slate-700" data-testid="plan-already">
+              <p class="font-semibold">Already in TaskFlow, not added again:</p>
+              <ul class="mt-1 list-disc pl-5 text-slate-500">
+                @for (t of v.alreadyHave; track t) { <li>{{ t }}</li> }
+              </ul>
+            </div>
+          }
+          @if (v.groups.length === 0) {
+            <p class="text-slate-500" data-testid="plan-nothing-new">Nothing new to add: it's all on your list.</p>
+          }
           <ol class="space-y-3" data-testid="plan">
             @for (g of v.groups; track g.day) {
               <li>
@@ -67,10 +78,12 @@ export const MIN_PLAN_CHARS = 10;
               </li>
             }
           </ol>
+          @if (v.groups.length) {
           <button type="button" class="rounded bg-emerald-600 px-4 py-2 font-medium text-white disabled:opacity-50"
                   [disabled]="picked().length === 0 || adding()" (click)="addAll()" data-testid="plan-add">
             Add {{ picked().length }} {{ picked().length === 1 ? 'task' : 'tasks' }}
           </button>
+          }
         }
         @case ('failed') {
           <p class="rounded border border-red-300 bg-red-50 p-3 text-red-700 dark:border-red-800 dark:bg-red-950 dark:text-red-300"
@@ -98,7 +111,10 @@ export default class PlanPage {
   /** A new object on every click: the same sentence twice is still a new request. */
   private readonly request = signal<{ text: string } | undefined>(undefined);
 
-  /** Lesson 3.1: a POST as a resource. undefined = idle. parse() checks the answer's shape before anyone reads it. */
+  /**
+   * Lesson 3.1: a POST as a resource. undefined = idle. parse() checks the answer's shape before anyone reads it.
+   * Lesson 3.2: the interceptor adds the token here too: the AI server reads your open tasks with it.
+   */
   protected readonly plan = httpResource(
     () => {
       const data = this.request();
@@ -120,7 +136,7 @@ export default class PlanPage {
       day,
       items: plan.tasks.map((task, i) => ({ task, title: titleFor(task, plan), i })).filter((x) => x.task.day === day),
     })).filter((g) => g.items.length > 0);
-    return { kind: 'ready', groups };
+    return { kind: 'ready', groups, alreadyHave: plan.alreadyHave };
   });
 
   /** The tasks that will be added, in the plan's order, with their index. */

@@ -31,6 +31,8 @@ describe('TaskFlow auth (Lesson 19.6)', () => {
     expect(isOurApi('/api/tasks')).toBe(true);
     expect(isOurApi('/api')).toBe(true);
     expect(isOurApi('/apix/tasks')).toBe(false);
+    expect(isOurApi('/ai/plan-week')).toBe(true); // Lesson 3.2: the AI server reads tasks with the user's token
+    expect(isOurApi('/aix/plan-week')).toBe(false);
     expect(isOurApi('https://example.com/api/tasks')).toBe(false);
   });
 
@@ -41,6 +43,12 @@ describe('TaskFlow auth (Lesson 19.6)', () => {
     client.get('https://example.com/data').subscribe();
     expect(http.expectOne('/api/tasks').request.headers.get('Authorization')).toBe('Bearer T1');
     expect(http.expectOne('https://example.com/data').request.headers.has('Authorization')).toBe(false);
+  });
+
+  it('sends the token to our AI server too (Lesson 3.2: it reads your tasks with it)', () => {
+    TestBed.inject(TokenStore).token.set('T1');
+    TestBed.inject(HttpClient).post('/ai/plan-week', { data: { text: 'call mom this weekend' } }).subscribe();
+    expect(http.expectOne('/ai/plan-week').request.headers.get('Authorization')).toBe('Bearer T1');
   });
 
   it('logs in: tokens first, then /me with the new token', async () => {
