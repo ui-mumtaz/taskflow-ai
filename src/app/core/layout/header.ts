@@ -18,6 +18,7 @@ export class Header {
     { path: '/tasks', label: 'Tasks' },
     { path: '/board', label: BOARD_TITLE },
     { path: '/assistant', label: 'AI Assistant' },
+    { path: '/plan', label: 'Plan my week' },
   ];
 
   protected logout(): void {

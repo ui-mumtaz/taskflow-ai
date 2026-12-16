@@ -1,5 +1,6 @@
-// TaskFlow AI server (Lessons 1.1–2.3): a streaming Genkit flow behind Express, with chat history, and a title helper.
-//   npm run ai  → http://localhost:3400/ai/summarize · /ai/suggest-title
+// TaskFlow AI server (Lessons 1.1–3.1): a streaming Genkit flow behind Express, with chat history, a title helper,
+// and "Plan my week": one sentence in, a checked list of tasks out.
+//   npm run ai  → http://localhost:3400/ai/summarize · /ai/suggest-title · /ai/plan-week
 // The Gemini key is read from .env (GEMINI_API_KEY). It never reaches the browser.
 import express from 'express';
 import { GenkitError, genkit, z } from 'genkit';
@@ -80,6 +81,38 @@ export const suggestTitle = ai.defineFlow(
   },
 );
 
+// Lesson 3.1: "Plan my week". The schema is the contract: Genkit sends it to Gemini as a JSON schema
+// (the model can only answer in this shape), then checks the answer against it before we ever see it.
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday', 'Anytime'] as const;
+
+const PlannedTaskSchema = z.object({
+  title: z.string().min(3).max(80).describe('A short, actionable task title that starts with a verb'),
+  notes: z.string().max(200).describe('Times, places or details from the text. Empty if there are none'),
+  day: z.enum(DAYS).describe('The day the task belongs to. Anytime if the text names no day'),
+});
+
+const PlanSchema = z.object({ tasks: z.array(PlannedTaskSchema).min(1).max(8) });
+
+const PlanInputSchema = z.object({ text: z.string().trim().min(10).max(500) });
+
+export const planWeek = ai.defineFlow(
+  { name: 'planWeek', inputSchema: PlanInputSchema, outputSchema: PlanSchema },
+  async ({ text }, { abortSignal }) => {
+    const started = Date.now();
+    const { output, usage } = await ai.generate({
+      model: googleAI.model(MODEL),
+      system: 'You turn a person\'s plans for the week into separate tasks. One task per thing to do. Never invent tasks.',
+      prompt: text,
+      output: { schema: PlanSchema },
+      config: { thinkingConfig: { thinkingLevel: 'MINIMAL' } },
+      abortSignal,
+    });
+    if (!output) throw new GenkitError({ status: 'INTERNAL', message: 'The model returned no plan.' });
+    console.log(`plan-week: ${output.tasks.length} tasks in ${Date.now() - started} ms`, usage);
+    return output;
+  },
+);
+
 // Lesson 1.3: pass Gemini's real problem on. A rate limit is a 429, not "our server crashed" (500).
 const HTTP_STATUS: Record<string, number> = { INVALID_ARGUMENT: 400, RESOURCE_EXHAUSTED: 429, UNAVAILABLE: 503 };
 
@@ -130,6 +163,25 @@ app.post('/ai/suggest-title', async (req, res) => {
   console.log(`suggest-title #${n}: "${input.data.draft}"`);
   try {
     res.json({ result: await suggestTitle(input.data, { abortSignal: abort.signal }) });
+  } catch (e) {
+    if (abort.signal.aborted) return;
+    const status = e instanceof GenkitError ? e.status : 'INTERNAL';
+    res.status(HTTP_STATUS[status] ?? 500).json({ error: { status, message: e instanceof Error ? e.message : String(e) } });
+  }
+});
+
+// Lesson 3.1: one JSON answer, no streaming: half a plan is no use.
+app.post('/ai/plan-week', async (req, res) => {
+  const abort = new AbortController();
+  res.on('close', () => { if (!res.writableFinished) abort.abort(); });
+  const input = PlanInputSchema.safeParse(req.body?.data);
+  if (!input.success) {
+    const message = input.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ');
+    res.status(400).json({ error: { status: 'INVALID_ARGUMENT', message } });
+    return;
+  }
+  try {
+    res.json({ result: await planWeek(input.data, { abortSignal: abort.signal }) });
   } catch (e) {
     if (abort.signal.aborted) return;
     const status = e instanceof GenkitError ? e.status : 'INTERNAL';

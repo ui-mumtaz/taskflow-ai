@@ -4,12 +4,16 @@
  * A resource wraps them: value() throws a ResourceValueError whose cause is the original error.
  *
  * Lesson 2.2: first sort the error into a kind (a union type), then every switch over that kind is checked by the compiler.
+ * Lesson 3.1: httpResource fails with an HttpErrorResponse (not an Error at all), and its parse() with a ZodError.
  */
+import { HttpErrorResponse } from '@angular/common/http';
+
 export type AiFailure =
   | { kind: 'offline' } // the TaskFlow AI server is not running (502, or the network)
   | { kind: 'limit' } // 429: today's free-tier requests are used up
   | { kind: 'busy' } // 503: the model has too many requests right now
   | { kind: 'invalid'; message: string } // 400: our own input check, written for people
+  | { kind: 'bad-answer' } // the answer arrived, but not in the shape we asked for (a ZodError)
   | { kind: 'failed'; message?: string }; // anything else: never show internal details
 
 export function aiStatus(error: unknown): number | undefined {
@@ -18,7 +22,9 @@ export function aiStatus(error: unknown): number | undefined {
 }
 
 export function aiFailure(error: unknown): AiFailure {
+  if (error instanceof HttpErrorResponse) return httpFailure(error);
   const e = rootError(error);
+  if (/^\$?ZodError$/.test(e.name)) return { kind: 'bad-answer' }; // zod/mini names it "$ZodError"
   const status = aiStatus(e);
   if (e instanceof TypeError || status === 502) return { kind: 'offline' };
   if (status === 429 || /^RESOURCE_EXHAUSTED/.test(e.message)) return { kind: 'limit' };
@@ -40,9 +46,20 @@ export function aiErrorText(error: unknown): string {
     case 'limit': return "Today's AI limit is used up. Try again tomorrow.";
     case 'busy': return 'The AI model is busy right now. Try again in a minute.';
     case 'invalid': return failure.message;
+    case 'bad-answer': return 'TaskFlow AI sent an answer in the wrong shape. Try again.';
     case 'failed': return failure.message ?? 'TaskFlow AI could not answer. Try again.';
     default: return failure satisfies never; // a new kind without a message here = a compile error
   }
+}
+
+/** Lesson 3.1: the same kinds from an HttpClient error. Status 0 = the request never got an answer. */
+function httpFailure(e: HttpErrorResponse): AiFailure {
+  if (e.status === 0 || e.status === 502) return { kind: 'offline' };
+  if (e.status === 429) return { kind: 'limit' };
+  if (e.status === 503) return { kind: 'busy' };
+  const message = e.error?.error?.message; // our server's JSON error body
+  if (e.status === 400 && typeof message === 'string') return { kind: 'invalid', message };
+  return { kind: 'failed' };
 }
 
 /** Unwrap Angular's ResourceValueError ("Resource is currently in an error state") to the real error. */
