@@ -14,7 +14,7 @@ export type VoiceReply = z.infer<typeof VoiceReplySchema>;
 
 export const parseVoiceReply = (raw: unknown): VoiceReply => z.object({ result: VoiceReplySchema }).parse(raw).result;
 
-/** The app stops recording here. Audio costs 32 input tokens a second: 30 s = 960 tokens. */
+/** The app stops recording here. Audio costs 25 input tokens a second on Gemini 3: 30 s = 750 tokens. */
 export const MAX_SECONDS = 30;
 
 /** A microphone failure in words. getUserMedia fails with a DOMException, and its name says why. */

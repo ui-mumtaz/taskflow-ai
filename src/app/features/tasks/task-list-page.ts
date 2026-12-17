@@ -8,13 +8,14 @@ import { AiFocusCard } from '../assistant/ai-focus-card';
 import { AiTitleHint } from '../assistant/ai-title-hint';
 import { aiErrorText, aiStatus } from '../../shared/ai-error';
 import { VoiceTask } from '../voice/voice-task';
+import { PhotoTasks } from '../photo/photo-tasks';
 
 export type TaskFilter = 'all' | 'open' | 'done';
 const FILTERS: TaskFilter[] = ['all', 'open', 'done'];
 
 @Component({
   selector: 'app-task-list-page',
-  imports: [RouterLink, RouterLinkActive, TaskItem, FormField, FormRoot, AiFocusCard, AiTitleHint, VoiceTask],
+  imports: [RouterLink, RouterLinkActive, TaskItem, FormField, FormRoot, AiFocusCard, AiTitleHint, VoiceTask, PhotoTasks],
   template: `
     <h1 class="text-2xl font-bold">Tasks</h1>
     <p class="mt-1 text-sm text-slate-600 dark:text-slate-400" data-testid="counts">
@@ -59,6 +60,13 @@ const FILTERS: TaskFilter[] = ['all', 'open', 'done'];
     <!-- Lesson 5.1: speak a task. Its own chunk, loaded when the page is idle: the list never waits for it -->
     @defer (on idle) {
       <app-voice-task />
+    } @placeholder {
+      <div class="mt-3 h-[58px] rounded-md border border-slate-200 dark:border-slate-800"></div>
+    }
+
+    <!-- Lesson 5.2: a photo of your notes. Its own chunk too: the list never waits for the canvas code -->
+    @defer (on idle) {
+      <app-photo-tasks />
     } @placeholder {
       <div class="mt-3 h-[58px] rounded-md border border-slate-200 dark:border-slate-800"></div>
     }

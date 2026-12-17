@@ -61,7 +61,8 @@ function httpFailure(e: HttpErrorResponse): AiFailure {
   if (e.status === 503) return { kind: 'busy' };
   if (e.status === 504) return { kind: 'slow' };
   const message = e.error?.error?.message; // our server's JSON error body
-  if (e.status === 400 && typeof message === 'string') return { kind: 'invalid', message };
+  // Lesson 5.2: a 413 ("That photo is too big…") is our own words too
+  if ((e.status === 400 || e.status === 413) && typeof message === 'string') return { kind: 'invalid', message };
   return { kind: 'failed' };
 }
 

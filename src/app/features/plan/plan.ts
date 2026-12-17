@@ -27,9 +27,18 @@ export type PlannedTask = Plan['tasks'][number];
 /** Genkit's reply envelope: { result: … }. parse() throws a ZodError if anything is off. */
 export const parsePlanReply = (raw: unknown): Plan => z.object({ result: PlanSchema }).parse(raw).result;
 
-/** The day goes into the notes: a TaskFlow task has no date field (yet). */
-export const notesFor = (t: PlannedTask): string =>
-  [t.day === 'Anytime' ? '' : t.day, t.notes].filter(Boolean).join(' · ');
+/**
+ * The day goes into the notes: a TaskFlow task has no date field (yet).
+ * Lesson 5.2: Gemini sometimes puts the day in BOTH fields (day "Thursday", notes "Thursday" or "Thu"),
+ * and we saved "Thursday · Thursday". Notes that only repeat the day are dropped, in code, every time.
+ */
+export const notesFor = (t: PlannedTask): string => {
+  const day = t.day === 'Anytime' ? '' : t.day;
+  const notes = t.notes.trim();
+  const word = notes.replace(/\.$/, '').toLowerCase(); // "Thu." → "thu"
+  const repeatsDay = day !== '' && word.length >= 3 && day.toLowerCase().startsWith(word);
+  return [day, repeatsDay ? '' : notes].filter(Boolean).join(' · ');
+};
 
 /**
  * The task server refuses two tasks with the same title (409). A plan can repeat one on purpose:

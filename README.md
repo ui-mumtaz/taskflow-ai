@@ -68,6 +68,14 @@ Any MCP client can start it: the command is `npx tsx mcp/server.mts` in this fol
 
 The browser records (at most 30 s), then the app turns the recording into 16 kHz mono WAV and sends it to `POST /ai/voice-task` as raw bytes. Gemini hears it directly: no separate speech-to-text service. (Why WAV: Gemini never answered Chrome's own WebM file, but answered the same audio in another container. See `src/app/features/voice/wav.ts`.) The server waits 60 s at most (`VOICE_TIMEOUT_MS`). On `gemini-3.8-flash` the quick calls use `thinkingLevel: LOW` (it refuses `MINIMAL`); set `GEMINI_QUICK_THINKING` to override.
 
+### Read your notes from a photo (Lesson 5.2)
+
+1. `npm run api`, `npm run ai` and `npm start`, then log in and open **Tasks**.
+2. Click **📷 Photo of your notes** (on a phone it opens the camera) and pick a photo of a whiteboard or sticky notes.
+3. TaskFlow shows every note Gemini read, how many it **couldn't** read (it never guesses), and one task per open note. Crossed-out notes get no task. Nothing is added until you click **Add**.
+
+The browser shrinks the photo first (canvas, longest side 1,600 px, JPEG): a 4 MB phone photo goes up as about 120 kB. The server takes 2 MB at most. Shrinking saves upload time, **not tokens**: on Gemini 3 an image costs about the same whatever its size (measured: 1,064 tokens for 1,600 px and for 480 px), because the price follows the media resolution setting.
+
 ## Code along: one tag per lesson
 
 Each lesson ends with a tag, so you can compare your code at any point:
@@ -100,5 +108,6 @@ git checkout lesson-1.1
 | 4.1 | `lesson-4.1` | Your own MCP server (`mcp/server.mts`, official TypeScript SDK, stdio): `list_tasks` + `get_task`, both `readOnlyHint`, Zod input and output schemas. It never sees your password: the task API now issues **agent tokens** (`tfa_…`, Agents page), stored as a SHA-256 hash, read-only (every write → 403), revocable. `npm run mcp:try` talks to it like an agent does; `npm run ask -- "What is still open for Thursday?"` lets Gemini use it through Genkit's MCP client. stdout belongs to the protocol: log with `console.error` |
 | 4.2 | `lesson-4.2` | Agents that **propose**, people that approve. A new `propose` key (Agents page) lets the MCP server offer 3 more tools: `propose_add_task`, `propose_complete_task`, `get_proposal`. They never write: `POST /api/proposals` stores a pending change, and only YOU (logged in, never an agent) approve or reject it on the Agents page. Agents still get 403 on every write to `/api/tasks`. The server asks `/api/auth/me` for the key's scope and never offers tools the key can't use. `npm run mcp:propose` tries them without an AI |
 | 5.1 | `lesson-5.1` | **Speak a task.** A 🎤 button on Tasks records a voice note with `MediaRecorder` (behind an injectable `VoiceRecorder`, so tests use a fake microphone), turns it into 16 kHz WAV with Web Audio (Gemini never answered Chrome's own WebM), sends the Blob as raw bytes to `POST /ai/voice-task`, and Gemini hears it: what it heard plus the tasks in it, as structured output. You add each task with a click. 30 s cap, 1 MB server limit, a 60 s deadline (504) and a new `slow` AI failure kind. Its own lazy chunk (`@defer`). Fix: `gemini-3.8-flash` refuses `MINIMAL` thinking, so the title helper and Plan my week use `LOW` there too |
+| 5.2 | `lesson-5.2` | **Read your notes from a photo.** A 📷 button on Tasks (`<input type=file accept=image/* capture>`): the browser shrinks the photo to 1,600 px with a canvas (behind an injectable `PhotoShrinker`), sends it as raw bytes to `POST /ai/photo-tasks`, and Gemini returns what it read, how many notes it couldn't read, and the tasks. Add each with a click. The voice and photo routes now share one `mediaRoute` (type, size, login, 60 s deadline, errors); a 413 shows the server's own words. Fix: Gemini sometimes put the day in both fields ("Thursday · Thursday"); `notesFor` now drops notes that only repeat the day |
 
 📺 Playlist: [AI Learning Stack on YouTube](https://www.youtube.com/@AILearningStack)

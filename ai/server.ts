@@ -1,7 +1,8 @@
 // TaskFlow AI server (Lessons 1.1–5.1): a streaming Genkit flow behind Express, with chat history, a title helper,
 // and "Plan my week": one sentence in, a checked list of tasks out. Lesson 3.2: Gemini reads your open tasks first (a tool).
 // Lesson 5.1: speak a task. A voice note in, what Gemini heard and the tasks in it out.
-//   npm run ai  → http://localhost:3400/ai/summarize · /ai/suggest-title · /ai/plan-week · /ai/voice-task
+// Lesson 5.2: a photo of your notes (a whiteboard, sticky notes) in, what Gemini read and the tasks in it out.
+//   npm run ai  → http://localhost:3400/ai/summarize · /ai/suggest-title · /ai/plan-week · /ai/voice-task · /ai/photo-tasks
 // The Gemini key is read from .env (GEMINI_API_KEY). It never reaches the browser.
 import express from 'express';
 import { GenkitError, genkit, z } from 'genkit';
@@ -155,7 +156,7 @@ export const planWeek = ai.defineFlow(
 );
 
 // Lesson 5.1: speak a task. Gemini hears the recording itself: no separate speech-to-text service, one call.
-// Audio costs 32 input tokens per second, so the browser stops at 30 seconds and we refuse anything bigger.
+// Audio costs 25 input tokens per second on Gemini 3 (measured: 115 for 4.6 s), so the browser stops at 30 seconds.
 const VOICE_TIMEOUT_MS = Number(process.env.VOICE_TIMEOUT_MS ?? 60_000);
 const AUDIO_TYPES = ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/wav', 'audio/mpeg'] as const;
 
@@ -182,6 +183,39 @@ export const voiceTask = ai.defineFlow(
     });
     if (!output) throw new GenkitError({ status: 'INTERNAL', message: 'The model returned no answer.' });
     console.log(`voice-task ${contentType} → heard "${output.heard}" → ${output.tasks.length} tasks in ${Date.now() - started} ms`, usage);
+    return output;
+  },
+);
+
+// Lesson 5.2: a photo of your notes. Gemini 3 bills an image by its media resolution, not its pixels:
+// the default is about 1,120 tokens per image (ai.google.dev/gemini-api/docs/media-resolution). Genkit 1.45 has no way
+// to lower it for an input image (it only reads "resolution" back from outputs), so the browser shrinks the photo for SPEED.
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+
+const PhotoSchema = z.object({
+  seen: z.array(z.string().max(160)).max(20).describe('Every note you can read, word for word, one entry per note or line. Never guess a word'),
+  unreadable: z.number().int().min(0).max(20).describe('How many notes you can see but cannot read for sure'),
+  tasks: z.array(PlannedTaskSchema).max(10).describe('One task per note that is something to do. Skip notes that are done (crossed out or ticked)'),
+});
+
+const PhotoInputSchema = z.object({ image: z.string().min(1), contentType: z.enum(IMAGE_TYPES) });
+
+export const photoTasks = ai.defineFlow(
+  { name: 'photoTasks', inputSchema: PhotoInputSchema, outputSchema: PhotoSchema },
+  async ({ image, contentType }, { abortSignal }) => {
+    const started = Date.now();
+    const { output, usage } = await ai.generate({
+      model: googleAI.model(MODEL),
+      system: 'You read a photo of handwritten notes (a whiteboard, sticky notes, a notebook page) and turn them into to-do tasks. ' +
+        'First list every note you can read, word for word. If you cannot read a note for sure, do not guess: count it in unreadable. ' +
+        'Then one task per note that is something to do. Crossed-out or ticked notes are done: no task. Never invent tasks.',
+      prompt: [{ media: { url: `data:${contentType};base64,${image}`, contentType } }],
+      output: { schema: PhotoSchema },
+      config: { thinkingConfig: { thinkingLevel: QUICK_THINKING } },
+      abortSignal,
+    });
+    if (!output) throw new GenkitError({ status: 'INTERNAL', message: 'The model returned no answer.' });
+    console.log(`photo-tasks ${contentType} → read ${output.seen.length}, unreadable ${output.unreadable} → ${output.tasks.length} tasks in ${Date.now() - started} ms`, usage);
     return output;
   },
 );
@@ -274,41 +308,57 @@ app.post('/ai/plan-week', async (req, res) => {
   }
 });
 
-// Lesson 5.1: the recording comes as it is, raw bytes (no JSON, no base64 on the way in: a third smaller).
-// The app sends 16 kHz mono WAV: 32 kB a second, 960 kB for its 30-second cap. 1 MB is the most we take.
-app.post('/ai/voice-task', express.raw({ type: 'audio/*', limit: '1mb' }), async (req, res) => {
+// Lesson 5.1: a file comes as it is, raw bytes (no JSON, no base64 on the way in: a third smaller).
+// Lesson 5.2: the second media route, so the checks live in one place: type, size, login, a deadline, errors.
+async function mediaRoute<T extends string>(req: express.Request, res: express.Response, opts: {
+  name: string; types: readonly T[]; what: string; minBytes: number; run: (base64: string, type: T, abortSignal: AbortSignal) => Promise<unknown>;
+}): Promise<void> {
   const abort = new AbortController();
   res.on('close', () => { if (!res.writableFinished) abort.abort(); });
   const contentType = (req.headers['content-type'] ?? '').split(';')[0].trim(); // "audio/webm;codecs=opus" → "audio/webm"
-  const type = AUDIO_TYPES.find((t) => t === contentType);
-  if (!type || !Buffer.isBuffer(req.body) || req.body.length < 1000) {
-    res.status(400).json({ error: { status: 'INVALID_ARGUMENT', message: `Send a voice recording: ${AUDIO_TYPES.join(', ')}.` } });
+  const type = opts.types.find((t) => t === contentType);
+  if (!type || !Buffer.isBuffer(req.body) || req.body.length < opts.minBytes) {
+    res.status(400).json({ error: { status: 'INVALID_ARGUMENT', message: `Send ${opts.what}: ${opts.types.join(', ')}.` } });
     return;
   }
-  const authorization = await loggedIn(req, res, 'speak a task');
+  const authorization = await loggedIn(req, res, opts.name === 'voice-task' ? 'speak a task' : 'read your notes');
   if (!authorization) return;
-  console.log(`voice-task: ${type}, ${(req.body.length / 1024).toFixed(1)} kB`);
+  console.log(`${opts.name}: ${type}, ${(req.body.length / 1024).toFixed(1)} kB`);
   // Lesson 5.1: a real voice note waited 150 s with no answer, and the page said "Listening…" the whole time.
   // Stop waiting after 60 s: the user gets an answer, and we stop the model call.
   const deadline = AbortSignal.timeout(VOICE_TIMEOUT_MS);
   try {
     const signal = AbortSignal.any([abort.signal, deadline]);
-    res.json({ result: await voiceTask({ audio: req.body.toString('base64'), contentType: type }, { abortSignal: signal }) });
+    res.json({ result: await opts.run(req.body.toString('base64'), type, signal) });
   } catch (e) {
     if (abort.signal.aborted) return;
     if (deadline.aborted) {
-      console.log(`voice-task: no answer in ${VOICE_TIMEOUT_MS / 1000} s, stopped`);
+      console.log(`${opts.name}: no answer in ${VOICE_TIMEOUT_MS / 1000} s, stopped`);
       res.status(504).json({ error: { status: 'DEADLINE_EXCEEDED', message: 'TaskFlow AI took too long to answer.' } });
       return;
     }
     const status = e instanceof GenkitError ? e.status : 'INTERNAL';
     res.status(HTTP_STATUS[status] ?? 500).json({ error: { status, message: e instanceof Error ? e.message : String(e) } });
   }
-});
+}
+
+// The app sends 16 kHz mono WAV: 32 kB a second, 960 kB for its 30-second cap. 1 MB is the most we take.
+app.post('/ai/voice-task', express.raw({ type: 'audio/*', limit: '1mb' }), (req, res) =>
+  mediaRoute(req, res, { name: 'voice-task', types: AUDIO_TYPES, what: 'a voice recording', minBytes: 1000,
+    run: (audio, contentType, abortSignal) => voiceTask({ audio, contentType }, { abortSignal }) }));
+
+// Lesson 5.2: the app shrinks a photo to at most 1,600 px (a JPEG of a few hundred kB). 2 MB is the most we take.
+app.post('/ai/photo-tasks', express.raw({ type: 'image/*', limit: '2mb' }), (req, res) =>
+  mediaRoute(req, res, { name: 'photo-tasks', types: IMAGE_TYPES, what: 'a photo', minBytes: 1000,
+    run: (image, contentType, abortSignal) => photoTasks({ image, contentType }, { abortSignal }) }));
 
 // Lesson 5.1: express.raw answers a too-big body with its own HTML page. Our app reads JSON errors.
 app.use((err: { type?: string; status?: number }, _req: express.Request, res: express.Response, next: express.NextFunction) => {
-  if (err.type === 'entity.too.large') { res.status(413).json({ error: { status: 'INVALID_ARGUMENT', message: 'That recording is too long. Keep it under 30 seconds.' } }); return; }
+  if (err.type === 'entity.too.large') {
+    const message = _req.path === '/ai/photo-tasks' ? 'That photo is too big. Send one under 2 MB.' : 'That recording is too long. Keep it under 30 seconds.';
+    res.status(413).json({ error: { status: 'INVALID_ARGUMENT', message } });
+    return;
+  }
   next(err);
 });
 
