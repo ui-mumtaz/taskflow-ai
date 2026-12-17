@@ -57,3 +57,4 @@ firebase-debug.log
 
 # AI 4.1: hashed agent tokens (local data)
 server/agent-tokens.json
+server/proposals.json

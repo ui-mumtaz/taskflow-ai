@@ -54,6 +54,12 @@ Log in as **ana / taskflow-ana**, then open **AI Assistant**.
 
 Any MCP client can start it: the command is `npx tsx mcp/server.mts` in this folder, with `TASKFLOW_AGENT_TOKEN` in its environment. `ai/ask.mts` is a working example (Genkit's `createMcpClient`); it passes the server ONLY that token.
 
+### Let AI agents suggest changes you approve (Lesson 4.2)
+
+1. On **Agents**, click **Create a propose key** and put it in `.env` as `TASKFLOW_AGENT_TOKEN=`.
+2. `npm run mcp:propose` (no AI) or `npm run ask -- "Add a task: buy a birthday gift for Sam"` (Gemini).
+3. Back on **Agents**, the change waits under **Waiting for your approval**: **Approve** makes it real, **Reject** drops it.
+
 ## Code along: one tag per lesson
 
 Each lesson ends with a tag, so you can compare your code at any point:
@@ -84,5 +90,6 @@ git checkout lesson-1.1
 | 3.1 | `lesson-3.1` | "Plan my week": one sentence in, checked tasks out. Genkit `output: { schema }` (Zod, `.describe()`, a day enum) forces Gemini into the shape (`/ai/plan-week`). The browser checks it again: `httpResource` POST + `parse` with `zod/mini` (namespace import: 22 kB instead of 433 kB). A wrong shape becomes the new `bad-answer` error kind. Preview grouped by day, untick, Add: repeated titles get their day, a 409 shows the server's words |
 | 3.2 | `lesson-3.2` | Tool calling: before it plans, Gemini calls `listOpenTasks` (a Genkit `defineTool`, read-only, titles only) and puts what you already have in `alreadyHave`. The tool calls the task API with the USER's token (Genkit `context`); the interceptor now sends it to `/ai` too, and the route checks `/api/auth/me` before any model call (401 → refresh → retry). `maxTurns: 2`. The model ignored the tool in 1 of 3 real runs, so `dropKnown` (ai/plan-check.ts) moves exact copies in code: `npx tsx ai/plan-check.test.ts` |
 | 4.1 | `lesson-4.1` | Your own MCP server (`mcp/server.mts`, official TypeScript SDK, stdio): `list_tasks` + `get_task`, both `readOnlyHint`, Zod input and output schemas. It never sees your password: the task API now issues **agent tokens** (`tfa_…`, Agents page), stored as a SHA-256 hash, read-only (every write → 403), revocable. `npm run mcp:try` talks to it like an agent does; `npm run ask -- "What is still open for Thursday?"` lets Gemini use it through Genkit's MCP client. stdout belongs to the protocol: log with `console.error` |
+| 4.2 | `lesson-4.2` | Agents that **propose**, people that approve. A new `propose` key (Agents page) lets the MCP server offer 3 more tools: `propose_add_task`, `propose_complete_task`, `get_proposal`. They never write: `POST /api/proposals` stores a pending change, and only YOU (logged in, never an agent) approve or reject it on the Agents page. Agents still get 403 on every write to `/api/tasks`. The server asks `/api/auth/me` for the key's scope and never offers tools the key can't use. `npm run mcp:propose` tries them without an AI |
 
 📺 Playlist: [AI Learning Stack on YouTube](https://www.youtube.com/@AILearningStack)

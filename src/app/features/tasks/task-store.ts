@@ -36,6 +36,11 @@ export class TaskStore {
     this.list.reload();
   }
 
+  /** AI 4.2: a task that changed somewhere else (you approved an agent's proposal). Put it in the list, no reload. */
+  upsert(task: Task): void {
+    this.list.update((list) => (list.some((t) => t.id === task.id) ? list.map((t) => (t.id === task.id ? task : t)) : [...list, task]));
+  }
+
   /** Pessimistic: the server gives the task its id, so we wait for it. */
   async add(title: string, notes = ''): Promise<Task> {
     const task = await firstValueFrom(this.http.post<Task>(API, { title, notes }));

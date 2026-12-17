@@ -14,6 +14,7 @@
     "ai": "tsx watch --env-file-if-exists=.env ai/server.ts",
     "mcp": "tsx --env-file-if-exists=.env mcp/server.mts",
     "mcp:try": "tsx --env-file-if-exists=.env mcp/try-server.mts",
+    "mcp:propose": "tsx --env-file-if-exists=.env mcp/try-propose.mts",
     "ask": "tsx --env-file-if-exists=.env ai/ask.mts"
   },
   "private": true,

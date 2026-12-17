@@ -10,6 +10,10 @@
 // AI 4.1: agent tokens for MCP servers and other agents. Logged in, POST /api/auth/agent-tokens {scope: "read"}
 //   → {agentToken: "tfa_…"} ONCE. Long-lived, revocable (DELETE /api/auth/agent-tokens), and a "read" token can only GET.
 //   Only a SHA-256 hash is stored (server/agent-tokens.json, git-ignored), like a password.
+// AI 4.2: a "propose" agent token can also SUGGEST changes, never make them:
+//   POST /api/proposals {action: "add", title, notes} or {action: "done", taskId} → 201 {id: "p1", status: "pending"}
+//   A person (a login, never an agent) sees GET /api/proposals and decides: POST /api/proposals/p1/approve or /reject.
+//   Only "approve" changes a task. Agents still get 403 on every write to /api/tasks.
 // 19.8: node server/api.mjs --app dist/task-manager/browser → ALSO serves the built app on the same port:
 //   /api/... → the API, a real file → that file, any other path (/board, /tasks/t2) → index.html.
 import { createServer } from 'node:http';
@@ -99,7 +103,7 @@ async function readBody(req) {
 /** One request in, one response out: used by our own server below AND by the Vercel Function in api/. */
 export async function handle(req, res) {
   const url = new URL(req.url, `http://${req.headers.host}`);
-  const [, api, resource, id] = url.pathname.split('/');
+  const [, api, resource, id, verb] = url.pathname.split('/');
   console.log(req.method, url.pathname);
   if (CORS && req.headers.origin === CORS) {
     res.setHeader('Access-Control-Allow-Origin', CORS);
@@ -115,7 +119,7 @@ export async function handle(req, res) {
   // --- dev helpers (used in the lesson to show error handling) ---
   if (resource === 'dev' && !DEV) return send(res, 404, { message: 'Not found' });
   if (resource === 'dev' && id === 'fail-next') { failNext = Number(url.searchParams.get('count') ?? 1); return send(res, 200, { failNext }); }
-  if (resource === 'dev' && id === 'reset') { copyFileSync(SEED, DB); tasks = JSON.parse(readFileSync(DB, 'utf8')); failNext = 0; generation++; refreshTokens.clear(); return send(res, 200, { reset: true }); }
+  if (resource === 'dev' && id === 'reset') { copyFileSync(SEED, DB); tasks = JSON.parse(readFileSync(DB, 'utf8')); failNext = 0; generation++; refreshTokens.clear(); proposals = []; saveProposals(); return send(res, 200, { reset: true }); }
   if (resource === 'dev' && id === 'expire') { generation++; return send(res, 200, { expired: true }); }
 
   // --- auth ---
@@ -143,14 +147,14 @@ export async function handle(req, res) {
           return send(res, 200, { revoked: before - agentTokens.length });
         }
         const { scope = 'read' } = await readBody(req);
-        if (scope !== 'read') return send(res, 400, { message: 'Only read-only agent tokens exist so far.' });
+        if (scope !== 'read' && scope !== 'propose') return send(res, 400, { message: 'An agent token is "read" or "propose".' });
         const agentToken = 'tfa_' + randomBytes(24).toString('base64url');
         agentTokens.push({ hash: hashOf(agentToken), userId: user.id, scope, createdAt: Date.now() }); saveAgents();
         return send(res, 201, { agentToken, scope }); // shown ONCE: we only keep the hash
       }
       if (req.method === 'GET' && id === 'me') {
         const user = userOf(req);
-        return user ? send(res, 200, { id: user.id, username: user.username, name: user.name }) : send(res, 401, { message: 'Please log in.' });
+        return user ? send(res, 200, { id: user.id, username: user.username, name: user.name, scope: user.scope, agent: user.agent }) : send(res, 401, { message: 'Please log in.' });
       }
     } catch {
       return send(res, 400, { message: 'Bad JSON' });
@@ -158,11 +162,14 @@ export async function handle(req, res) {
     return send(res, 404, { message: 'Not found' });
   }
 
-  if (resource !== 'tasks') return send(res, 404, { message: 'Not found' });
+  if (resource !== 'tasks' && resource !== 'proposals') return send(res, 404, { message: 'Not found' });
   const user = userOf(req);
   if (!user) return send(res, 401, { message: (req.headers.authorization ?? '').includes('tfa_') ? 'Unknown or revoked agent token.' : 'Please log in.' });
-  if (user.scope === 'read' && req.method !== 'GET') return send(res, 403, { message: 'This agent token can only read.' });
   const mine = tasks.filter((t) => t.owner === user.id);
+  if (resource === 'proposals') return proposalsRoute(req, res, user, mine, id, verb);
+  if (user.agent && req.method !== 'GET') { // no agent token ever writes a task: "read" only reads, "propose" only proposes
+    return send(res, 403, { message: user.scope === 'propose' ? 'An agent can only propose changes. A person approves them.' : 'This agent token can only read.' });
+  }
 
   if (req.method !== 'GET' && failNext > 0) { failNext--; return send(res, 500, { message: 'The server could not save that.' }); }
 
@@ -193,6 +200,69 @@ export async function handle(req, res) {
   } catch (e) {
     if (e instanceof SyntaxError) return send(res, 400, { message: 'Bad JSON' });
     console.error(e); // anything else is OUR bug: log it, answer 500, never blame the request
+    return send(res, 500, { message: 'The server could not save that.' });
+  }
+}
+
+// --- proposals (AI 4.2): an agent suggests, a person decides ---
+const PROPOSALS = new URL('./proposals.json', import.meta.url);
+let proposals = existsSync(PROPOSALS) ? JSON.parse(readFileSync(PROPOSALS, 'utf8')) : []; // [{id, userId, action, title, notes, taskId, status, createdAt}]
+const saveProposals = () => { try { writeFileSync(PROPOSALS, JSON.stringify(proposals, null, 2)); } catch { /* read-only: memory only */ } };
+const view = ({ userId, ...p }) => p;
+
+async function proposalsRoute(req, res, user, mine, id, verb) {
+  try {
+    if (req.method === 'GET' && !id) return send(res, 200, proposals.filter((p) => p.userId === user.id && p.status === 'pending').map(view));
+    if (req.method === 'GET') { const p = proposals.find((x) => x.id === id && x.userId === user.id); return p ? send(res, 200, view(p)) : send(res, 404, { message: 'No such proposal' }); }
+
+    if (req.method === 'POST' && !id) { // an agent suggests a change
+      if (!user.agent) return send(res, 403, { message: 'Only agents propose. You can change your tasks directly.' });
+      if (user.scope !== 'propose') return send(res, 403, { message: 'This agent token can only read.' });
+      const { action, title = '', notes = '', taskId = '' } = await readBody(req);
+      const waiting = proposals.filter((p) => p.userId === user.id && p.status === 'pending');
+      let p;
+      if (action === 'add') {
+        if (!String(title).trim()) return send(res, 400, { message: 'A task needs a title.' });
+        if (taken(mine, title)) return send(res, 409, { message: 'You already have this task.' });
+        if (waiting.some((w) => w.action === 'add' && w.title.toLowerCase() === title.trim().toLowerCase())) return send(res, 409, { message: 'This task is already waiting for approval.' });
+        p = { action, title: String(title).trim(), notes: String(notes).trim() };
+      } else if (action === 'done') {
+        const t = mine.find((x) => x.id === taskId);
+        if (!t) return send(res, 404, { message: 'No such task' });
+        if (t.done) return send(res, 409, { message: 'This task is already done.' });
+        if (waiting.some((w) => w.action === 'done' && w.taskId === taskId)) return send(res, 409, { message: 'This change is already waiting for approval.' });
+        p = { action, taskId, title: t.title };
+      } else return send(res, 400, { message: 'action is "add" or "done".' });
+      const proposal = { id: 'p' + (proposals.length + 1), userId: user.id, ...p, status: 'pending', createdAt: Date.now() };
+      proposals.push(proposal); saveProposals();
+      return send(res, 201, view(proposal));
+    }
+
+    if (req.method === 'POST' && (verb === 'approve' || verb === 'reject')) { // a person decides
+      if (user.agent) return send(res, 403, { message: 'An agent cannot approve or reject changes.' });
+      const p = proposals.find((x) => x.id === id && x.userId === user.id);
+      if (!p) return send(res, 404, { message: 'No such proposal' });
+      if (p.status !== 'pending') return send(res, 409, { message: `This proposal was already ${p.status}.` });
+      let task = null;
+      if (verb === 'approve' && p.action === 'add') {
+        if (taken(mine, p.title)) return send(res, 409, { message: 'You already have this task.' });
+        task = { id: nextId(), title: p.title, notes: p.notes, done: false, createdAt: Date.now() };
+        tasks.push({ ...task, owner: user.id });
+      }
+      if (verb === 'approve' && p.action === 'done') {
+        const i = tasks.findIndex((x) => x.id === p.taskId && x.owner === user.id);
+        if (i < 0) return send(res, 404, { message: 'No such task' });
+        tasks[i] = { ...tasks[i], done: true };
+        const { owner, ...rest } = tasks[i]; task = rest;
+      }
+      if (task) save();
+      p.status = verb === 'approve' ? 'approved' : 'rejected'; p.decidedAt = Date.now(); saveProposals();
+      return send(res, 200, { proposal: view(p), task });
+    }
+    return send(res, 405, { message: 'Method not allowed' });
+  } catch (e) {
+    if (e instanceof SyntaxError) return send(res, 400, { message: 'Bad JSON' });
+    console.error(e);
     return send(res, 500, { message: 'The server could not save that.' });
   }
 }
