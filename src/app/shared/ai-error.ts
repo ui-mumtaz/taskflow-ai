@@ -12,6 +12,7 @@ export type AiFailure =
   | { kind: 'offline' } // the TaskFlow AI server is not running (502, or the network)
   | { kind: 'limit' } // 429: today's free-tier requests are used up
   | { kind: 'busy' } // 503: the model has too many requests right now
+  | { kind: 'slow' } // 504 (Lesson 5.1): the model did not answer in time, so our server stopped waiting
   | { kind: 'invalid'; message: string } // 400: our own input check, written for people
   | { kind: 'bad-answer' } // the answer arrived, but not in the shape we asked for (a ZodError)
   | { kind: 'failed'; message?: string }; // anything else: never show internal details
@@ -45,6 +46,7 @@ export function aiErrorText(error: unknown): string {
     case 'offline': return 'Cannot reach TaskFlow AI. Is "npm run ai" running?';
     case 'limit': return "Today's AI limit is used up. Try again tomorrow.";
     case 'busy': return 'The AI model is busy right now. Try again in a minute.';
+    case 'slow': return 'TaskFlow AI took too long to answer. Try again.';
     case 'invalid': return failure.message;
     case 'bad-answer': return 'TaskFlow AI sent an answer in the wrong shape. Try again.';
     case 'failed': return failure.message ?? 'TaskFlow AI could not answer. Try again.';
@@ -57,6 +59,7 @@ function httpFailure(e: HttpErrorResponse): AiFailure {
   if (e.status === 0 || e.status === 502) return { kind: 'offline' };
   if (e.status === 429) return { kind: 'limit' };
   if (e.status === 503) return { kind: 'busy' };
+  if (e.status === 504) return { kind: 'slow' };
   const message = e.error?.error?.message; // our server's JSON error body
   if (e.status === 400 && typeof message === 'string') return { kind: 'invalid', message };
   return { kind: 'failed' };

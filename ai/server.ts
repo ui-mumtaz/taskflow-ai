@@ -1,6 +1,7 @@
-// TaskFlow AI server (Lessons 1.1–3.2): a streaming Genkit flow behind Express, with chat history, a title helper,
+// TaskFlow AI server (Lessons 1.1–5.1): a streaming Genkit flow behind Express, with chat history, a title helper,
 // and "Plan my week": one sentence in, a checked list of tasks out. Lesson 3.2: Gemini reads your open tasks first (a tool).
-//   npm run ai  → http://localhost:3400/ai/summarize · /ai/suggest-title · /ai/plan-week
+// Lesson 5.1: speak a task. A voice note in, what Gemini heard and the tasks in it out.
+//   npm run ai  → http://localhost:3400/ai/summarize · /ai/suggest-title · /ai/plan-week · /ai/voice-task
 // The Gemini key is read from .env (GEMINI_API_KEY). It never reaches the browser.
 import express from 'express';
 import { GenkitError, genkit, z } from 'genkit';
@@ -16,6 +17,10 @@ const ai = genkit({ plugins: [googleAI()] });
 
 // Lesson 1.3: the free tier allows 20 requests per day PER MODEL. GEMINI_MODEL switches models without a code change.
 const MODEL = process.env.GEMINI_MODEL ?? 'gemini-3.8-flash';
+
+// Lesson 5.1: the least thinking a quick answer needs. MINIMAL was measured on gemini-3.5-flash (Lessons 2.3, 3.1);
+// gemini-3.8-flash refuses it with a 400 ("THINKING_LEVEL_MINIMAL is not supported for this model"). Override per model.
+const QUICK_THINKING = process.env.GEMINI_QUICK_THINKING ?? (MODEL.startsWith('gemini-3.5') ? 'MINIMAL' : 'LOW');
 
 // Limits = cost control: every character we send to Gemini is paid for as input tokens.
 const TaskSchema = z.object({ title: z.string().max(200), notes: z.string().max(300), done: z.boolean() });
@@ -73,7 +78,7 @@ export const suggestTitle = ai.defineFlow(
       system: 'You rewrite rough to-do notes into ONE clear, actionable task title. Start with a verb. At most 60 characters. Plain text only: no quotes, no Markdown, no full stop.',
       prompt: draft,
       // a 4-word title needs no reasoning: LOW spent 183 thinking tokens (and 40 s) on "Fix Safari login bug"
-      config: { thinkingConfig: { thinkingLevel: 'MINIMAL' } },
+      config: { thinkingConfig: { thinkingLevel: QUICK_THINKING } },
       abortSignal,
     });
     const title = text.trim().replace(/^["']|["'.]$/g, '').slice(0, 80);
@@ -134,7 +139,7 @@ export const planWeek = ai.defineFlow(
       tools: [listOpenTasks],
       maxTurns: 2, // one tool round, then the answer: a loop can't run up the bill
       output: { schema: PlanSchema },
-      config: { thinkingConfig: { thinkingLevel: 'MINIMAL' } },
+      config: { thinkingConfig: { thinkingLevel: QUICK_THINKING } },
       context, // the user's token travels with the request, down to the tool
       abortSignal,
     });
@@ -149,8 +154,40 @@ export const planWeek = ai.defineFlow(
   },
 );
 
+// Lesson 5.1: speak a task. Gemini hears the recording itself: no separate speech-to-text service, one call.
+// Audio costs 32 input tokens per second, so the browser stops at 30 seconds and we refuse anything bigger.
+const VOICE_TIMEOUT_MS = Number(process.env.VOICE_TIMEOUT_MS ?? 60_000);
+const AUDIO_TYPES = ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/wav', 'audio/mpeg'] as const;
+
+const VoiceSchema = z.object({
+  heard: z.string().max(600).describe('What the person said, word for word. Empty if there was no speech'),
+  tasks: z.array(PlannedTaskSchema).max(5).describe('One task per thing the person wants to do. Empty if they asked for nothing'),
+});
+
+const VoiceInputSchema = z.object({ audio: z.string().min(1), contentType: z.enum(AUDIO_TYPES) });
+
+export const voiceTask = ai.defineFlow(
+  { name: 'voiceTask', inputSchema: VoiceInputSchema, outputSchema: VoiceSchema },
+  async ({ audio, contentType }, { abortSignal }) => {
+    const started = Date.now();
+    const { output, usage } = await ai.generate({
+      model: googleAI.model(MODEL),
+      system: 'You listen to a short voice note and turn it into to-do tasks. First write down exactly what you heard. ' +
+        'Then one task per thing the person wants to do. Never invent tasks: if they ask for nothing, tasks is empty.',
+      // the recording travels inline, base64 in a data URL: fine for a few hundred kB (the limit is 20 MB per request)
+      prompt: [{ media: { url: `data:${contentType};base64,${audio}`, contentType } }],
+      output: { schema: VoiceSchema },
+      config: { thinkingConfig: { thinkingLevel: QUICK_THINKING } },
+      abortSignal,
+    });
+    if (!output) throw new GenkitError({ status: 'INTERNAL', message: 'The model returned no answer.' });
+    console.log(`voice-task ${contentType} → heard "${output.heard}" → ${output.tasks.length} tasks in ${Date.now() - started} ms`, usage);
+    return output;
+  },
+);
+
 // Lesson 1.3: pass Gemini's real problem on. A rate limit is a 429, not "our server crashed" (500).
-const HTTP_STATUS: Record<string, number> = { INVALID_ARGUMENT: 400, UNAUTHENTICATED: 401, RESOURCE_EXHAUSTED: 429, UNAVAILABLE: 503 };
+const HTTP_STATUS: Record<string, number> = { INVALID_ARGUMENT: 400, UNAUTHENTICATED: 401, RESOURCE_EXHAUSTED: 429, UNAVAILABLE: 503, DEADLINE_EXCEEDED: 504 };
 
 const app = express();
 app.use(express.json());
@@ -206,6 +243,16 @@ app.post('/ai/suggest-title', async (req, res) => {
   }
 });
 
+// Lesson 3.2: check the login BEFORE paying for a model call. A 401 lets the app refresh its token and retry.
+// Lesson 5.1: shared by plan-week and voice-task. Returns the Authorization header, or answers the request itself.
+async function loggedIn(req: express.Request, res: express.Response, what: string): Promise<string | null> {
+  const authorization = req.headers.authorization ?? '';
+  const me = await fetch(`${TASKS_API}/auth/me`, { headers: { Authorization: authorization } }).catch(() => null);
+  if (me?.ok) return authorization;
+  res.status(me ? 401 : 503).json({ error: { status: me ? 'UNAUTHENTICATED' : 'UNAVAILABLE', message: me ? `Log in again to ${what}.` : 'The task server is not running.' } });
+  return null;
+}
+
 // Lesson 3.1: one JSON answer, no streaming: half a plan is no use.
 app.post('/ai/plan-week', async (req, res) => {
   const abort = new AbortController();
@@ -216,13 +263,8 @@ app.post('/ai/plan-week', async (req, res) => {
     res.status(400).json({ error: { status: 'INVALID_ARGUMENT', message } });
     return;
   }
-  // Lesson 3.2: check the login BEFORE paying for a model call. A 401 lets the app refresh its token and retry.
-  const authorization = req.headers.authorization ?? '';
-  const me = await fetch(`${TASKS_API}/auth/me`, { headers: { Authorization: authorization } }).catch(() => null);
-  if (!me?.ok) {
-    res.status(me ? 401 : 503).json({ error: { status: me ? 'UNAUTHENTICATED' : 'UNAVAILABLE', message: me ? 'Log in again to plan your week.' : 'The task server is not running.' } });
-    return;
-  }
+  const authorization = await loggedIn(req, res, 'plan your week');
+  if (!authorization) return;
   try {
     res.json({ result: await planWeek(input.data, { abortSignal: abort.signal, context: { auth: { authorization } } }) });
   } catch (e) {
@@ -232,4 +274,42 @@ app.post('/ai/plan-week', async (req, res) => {
   }
 });
 
-app.listen(3400, () => console.log(`TaskFlow AI on http://localhost:3400 (${MODEL})`));
+// Lesson 5.1: the recording comes as it is, raw bytes (no JSON, no base64 on the way in: a third smaller).
+// The app sends 16 kHz mono WAV: 32 kB a second, 960 kB for its 30-second cap. 1 MB is the most we take.
+app.post('/ai/voice-task', express.raw({ type: 'audio/*', limit: '1mb' }), async (req, res) => {
+  const abort = new AbortController();
+  res.on('close', () => { if (!res.writableFinished) abort.abort(); });
+  const contentType = (req.headers['content-type'] ?? '').split(';')[0].trim(); // "audio/webm;codecs=opus" → "audio/webm"
+  const type = AUDIO_TYPES.find((t) => t === contentType);
+  if (!type || !Buffer.isBuffer(req.body) || req.body.length < 1000) {
+    res.status(400).json({ error: { status: 'INVALID_ARGUMENT', message: `Send a voice recording: ${AUDIO_TYPES.join(', ')}.` } });
+    return;
+  }
+  const authorization = await loggedIn(req, res, 'speak a task');
+  if (!authorization) return;
+  console.log(`voice-task: ${type}, ${(req.body.length / 1024).toFixed(1)} kB`);
+  // Lesson 5.1: a real voice note waited 150 s with no answer, and the page said "Listening…" the whole time.
+  // Stop waiting after 60 s: the user gets an answer, and we stop the model call.
+  const deadline = AbortSignal.timeout(VOICE_TIMEOUT_MS);
+  try {
+    const signal = AbortSignal.any([abort.signal, deadline]);
+    res.json({ result: await voiceTask({ audio: req.body.toString('base64'), contentType: type }, { abortSignal: signal }) });
+  } catch (e) {
+    if (abort.signal.aborted) return;
+    if (deadline.aborted) {
+      console.log(`voice-task: no answer in ${VOICE_TIMEOUT_MS / 1000} s, stopped`);
+      res.status(504).json({ error: { status: 'DEADLINE_EXCEEDED', message: 'TaskFlow AI took too long to answer.' } });
+      return;
+    }
+    const status = e instanceof GenkitError ? e.status : 'INTERNAL';
+    res.status(HTTP_STATUS[status] ?? 500).json({ error: { status, message: e instanceof Error ? e.message : String(e) } });
+  }
+});
+
+// Lesson 5.1: express.raw answers a too-big body with its own HTML page. Our app reads JSON errors.
+app.use((err: { type?: string; status?: number }, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+  if (err.type === 'entity.too.large') { res.status(413).json({ error: { status: 'INVALID_ARGUMENT', message: 'That recording is too long. Keep it under 30 seconds.' } }); return; }
+  next(err);
+});
+
+app.listen(3400, () => console.log(`TaskFlow AI on http://localhost:3400 (${MODEL}, quick thinking ${QUICK_THINKING})`));

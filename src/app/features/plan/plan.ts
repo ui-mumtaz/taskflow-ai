@@ -7,16 +7,15 @@ import * as z from 'zod/mini'; // namespace import + zod/mini: this page is 22 k
  */
 export const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday', 'Anytime'] as const;
 
+/** One planned task. Lesson 5.1: a voice note gives back the same shape, so it's shared. */
+export const PlannedTaskSchema = z.object({
+  title: z.string().check(z.minLength(3), z.maxLength(80)),
+  notes: z.string().check(z.maxLength(200)),
+  day: z.enum(DAYS),
+});
+
 export const PlanSchema = z.object({
-  tasks: z
-    .array(
-      z.object({
-        title: z.string().check(z.minLength(3), z.maxLength(80)),
-        notes: z.string().check(z.maxLength(200)),
-        day: z.enum(DAYS),
-      }),
-    )
-    .check(z.maxLength(8)), // Lesson 3.2: can be empty: everything may already be on your list
+  tasks: z.array(PlannedTaskSchema).check(z.maxLength(8)), // Lesson 3.2: can be empty: everything may already be on your list
   /** Lesson 3.2: what the sentence asks for that you already have (titles from the listOpenTasks tool). */
   alreadyHave: z.array(z.string()).check(z.maxLength(8)),
 });
