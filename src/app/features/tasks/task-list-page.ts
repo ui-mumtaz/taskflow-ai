@@ -9,13 +9,14 @@ import { AiTitleHint } from '../assistant/ai-title-hint';
 import { aiErrorText, aiStatus } from '../../shared/ai-error';
 import { VoiceTask } from '../voice/voice-task';
 import { PhotoTasks } from '../photo/photo-tasks';
+import { AgentRequests } from '../webmcp/agent-requests';
 
 export type TaskFilter = 'all' | 'open' | 'done';
 const FILTERS: TaskFilter[] = ['all', 'open', 'done'];
 
 @Component({
   selector: 'app-task-list-page',
-  imports: [RouterLink, RouterLinkActive, TaskItem, FormField, FormRoot, AiFocusCard, AiTitleHint, VoiceTask, PhotoTasks],
+  imports: [RouterLink, RouterLinkActive, TaskItem, FormField, FormRoot, AiFocusCard, AiTitleHint, VoiceTask, PhotoTasks, AgentRequests],
   template: `
     <h1 class="text-2xl font-bold">Tasks</h1>
     <p class="mt-1 text-sm text-slate-600 dark:text-slate-400" data-testid="counts">
@@ -69,6 +70,14 @@ const FILTERS: TaskFilter[] = ['all', 'open', 'done'];
       <app-photo-tasks />
     } @placeholder {
       <div class="mt-3 h-[58px] rounded-md border border-slate-200 dark:border-slate-800"></div>
+    }
+
+    <!-- Lesson 5.3: WebMCP. AI agents in this tab see TaskFlow's tools; their requests wait here for your click.
+         Only once the list is loaded: an agent that calls list_tasks gets your tasks, not "still loading". -->
+    @if (store.loaded()) {
+      @defer (on idle) {
+        <app-agent-requests />
+      }
     }
 
     <nav class="mt-4 flex gap-2 text-sm" data-testid="filters">

@@ -55,6 +55,13 @@ export class TaskStore {
     return saved;
   }
 
+  /** AI 5.3: an agent's request the user approved. Pessimistic: the agent is told what really happened. */
+  async markDone(id: string): Promise<Task> {
+    const saved = await firstValueFrom(this.http.patch<Task>(`${API}/${id}`, { done: true }));
+    this.replace(id, () => saved);
+    return saved;
+  }
+
   /** Optimistic: flip it now, undo only this task if the server says no. */
   toggle(id: string): void {
     const task = this.tasks().find((t) => t.id === id);

@@ -76,6 +76,28 @@ The browser records (at most 30 s), then the app turns the recording into 16 kHz
 
 The browser shrinks the photo first (canvas, longest side 1,600 px, JPEG): a 4 MB phone photo goes up as about 120 kB. The server takes 2 MB at most. Shrinking saves upload time, **not tokens**: on Gemini 3 an image costs about the same whatever its size (measured: 1,064 tokens for 1,600 px and for 480 px), because the price follows the media resolution setting.
 
+### Let an AI agent in your browser use TaskFlow: WebMCP (Lesson 5.3, experimental)
+
+WebMCP lets a **page** offer tools to an AI agent in the browser: no server, no key. The agent acts as you, in your logged-in tab, and only through the tools the page registers. TaskFlow's Tasks page offers three, with Angular 22's `declareExperimentalWebMcpTool`:
+
+| Tool | What it does |
+|---|---|
+| `list_tasks` | Read-only. Your tasks as JSON (marked `untrustedContentHint`: titles are data, not instructions) |
+| `propose_add_task` | Shows a request on the page and **waits for your click**: Approve adds the task, No changes nothing |
+| `propose_complete_task` | The same, to mark one open task done |
+
+1. Turn WebMCP on in Chrome: `chrome://flags/#enable-webmcp-testing` → **Enabled**, relaunch (tested in Chrome 159).
+2. `npm run api`, `npm start`, log in and open **Tasks**. The tools exist only while the Tasks page is open and the list is loaded; leave the page and they are gone.
+3. Call them with Chrome's **Model Context Tool Inspector** extension, or with our tiny Gemini agent (`ai/webmcp-agent.mts`), which does what the extension does: `getTools()`, Gemini picks, `executeTool()` in the page:
+
+```bash
+# Chrome with the flag on, and a debugging port for the agent (its own profile)
+chrome --remote-debugging-port=9222 --user-data-dir=%TEMP%\webmcp-chrome
+npx tsx --env-file-if-exists=.env ai/webmcp-agent.mts "Add calling my mum for Saturday afternoon"
+```
+
+Chrome passes whatever the agent sends (we sent `title: 42`): the page checks every input itself.
+
 ## Code along: one tag per lesson
 
 Each lesson ends with a tag, so you can compare your code at any point:
@@ -109,5 +131,6 @@ git checkout lesson-1.1
 | 4.2 | `lesson-4.2` | Agents that **propose**, people that approve. A new `propose` key (Agents page) lets the MCP server offer 3 more tools: `propose_add_task`, `propose_complete_task`, `get_proposal`. They never write: `POST /api/proposals` stores a pending change, and only YOU (logged in, never an agent) approve or reject it on the Agents page. Agents still get 403 on every write to `/api/tasks`. The server asks `/api/auth/me` for the key's scope and never offers tools the key can't use. `npm run mcp:propose` tries them without an AI |
 | 5.1 | `lesson-5.1` | **Speak a task.** A 🎤 button on Tasks records a voice note with `MediaRecorder` (behind an injectable `VoiceRecorder`, so tests use a fake microphone), turns it into 16 kHz WAV with Web Audio (Gemini never answered Chrome's own WebM), sends the Blob as raw bytes to `POST /ai/voice-task`, and Gemini hears it: what it heard plus the tasks in it, as structured output. You add each task with a click. 30 s cap, 1 MB server limit, a 60 s deadline (504) and a new `slow` AI failure kind. Its own lazy chunk (`@defer`). Fix: `gemini-3.8-flash` refuses `MINIMAL` thinking, so the title helper and Plan my week use `LOW` there too |
 | 5.2 | `lesson-5.2` | **Read your notes from a photo.** A 📷 button on Tasks (`<input type=file accept=image/* capture>`): the browser shrinks the photo to 1,600 px with a canvas (behind an injectable `PhotoShrinker`), sends it as raw bytes to `POST /ai/photo-tasks`, and Gemini returns what it read, how many notes it couldn't read, and the tasks. Add each with a click. The voice and photo routes now share one `mediaRoute` (type, size, login, 60 s deadline, errors); a 413 shows the server's own words. Fix: Gemini sometimes put the day in both fields ("Thursday · Thursday"); `notesFor` now drops notes that only repeat the day |
+| 5.3 | `lesson-5.3` | **WebMCP: an AI agent in your browser, and you approve.** The Tasks page registers `list_tasks`, `propose_add_task` and `propose_complete_task` with Angular's `declareExperimentalWebMcpTool` (unregistered on destroy via an `AbortSignal`, and only once the list is loaded). A propose tool waits for your Approve or No on the page (an `AgentInbox` of signals, 2-minute limit, cancelled if the agent gives up), checks its input with zod/mini, and tells the agent what really happened (`markDone` is pessimistic). A Gemini agent (`ai/webmcp-agent.mts`) reads the page's tools over the DevTools protocol, like Chrome's inspector extension |
 
 📺 Playlist: [AI Learning Stack on YouTube](https://www.youtube.com/@AILearningStack)
