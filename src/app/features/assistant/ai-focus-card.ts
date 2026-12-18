@@ -2,6 +2,7 @@ import { Component, ResourceStreamItem, computed, inject, resource, signal, untr
 import { streamFlow } from 'genkit/beta/client';
 import { MarkdownPipe } from '../../shared/markdown.pipe';
 import { TaskStore } from '../tasks/task-store';
+import { AuthService } from '../../core/auth/auth.service';
 
 const QUESTION = 'Which ONE open task should I do first? Answer in one short sentence and name the task in bold.';
 
@@ -29,6 +30,7 @@ const QUESTION = 'Which ONE open task should I do first? Answer in one short sen
 })
 export class AiFocusCard {
   private readonly store = inject(TaskStore);
+  private readonly auth = inject(AuthService);
   protected readonly openTasks = computed(() =>
     this.store.tasks().filter((t) => !t.done).slice(0, 100)
       .map(({ title, notes, done }) => ({ title, notes: notes.slice(0, 300), done })),
@@ -42,7 +44,8 @@ export class AiFocusCard {
     stream: async ({ abortSignal }) => {
       const state = signal<ResourceStreamItem<string>>({ value: '' });
       const input = { question: QUESTION, tasks: untracked(this.openTasks) };
-      const run = streamFlow<string, string>({ url: '/ai/summarize', input, abortSignal });
+      const headers = await this.auth.authHeaders(); // Lesson 6.1: the server meters every user now
+      const run = streamFlow<string, string>({ url: '/ai/summarize', input, headers, abortSignal });
       (async () => {
         try {
           let text = '';

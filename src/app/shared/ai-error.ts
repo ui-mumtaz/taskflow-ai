@@ -10,7 +10,7 @@ import { HttpErrorResponse } from '@angular/common/http';
 
 export type AiFailure =
   | { kind: 'offline' } // the TaskFlow AI server is not running (502, or the network)
-  | { kind: 'limit' } // 429: today's free-tier requests are used up
+  | { kind: 'limit'; message?: string } // 429: Gemini's free tier, or (Lesson 6.1) our own daily allowance, in its own words
   | { kind: 'busy' } // 503: the model has too many requests right now
   | { kind: 'slow' } // 504 (Lesson 5.1): the model did not answer in time, so our server stopped waiting
   | { kind: 'invalid'; message: string } // 400: our own input check, written for people
@@ -28,12 +28,12 @@ export function aiFailure(error: unknown): AiFailure {
   if (/^\$?ZodError$/.test(e.name)) return { kind: 'bad-answer' }; // zod/mini names it "$ZodError"
   const status = aiStatus(e);
   if (e instanceof TypeError || status === 502) return { kind: 'offline' };
-  if (status === 429 || /^RESOURCE_EXHAUSTED/.test(e.message)) return { kind: 'limit' };
+  if (status === 429) return { kind: 'limit', message: allowanceMessage(ourError(e.message)) };
+  if (/^RESOURCE_EXHAUSTED/.test(e.message)) return { kind: 'limit' };
   if (status === 503 || /^UNAVAILABLE/.test(e.message)) return { kind: 'busy' };
-  if (status === 400) {
-    try {
-      return { kind: 'invalid', message: JSON.parse(e.message.replace(/^Server returned: 400: /, '')).error.message };
-    } catch { /* not our JSON error body */ }
+  if (status === 400 || status === 401) { // Lesson 6.1: 401 too ("Log in again to ask TaskFlow AI.")
+    const message = ourError(e.message)?.message;
+    if (typeof message === 'string') return { kind: 'invalid', message };
   }
   // an error event inside the stream ("UNAVAILABLE: …") has no HTTP status: its first line is safe to show
   if (status === undefined) return { kind: 'failed', message: e.message.split('\n')[0] || undefined };
@@ -44,7 +44,7 @@ export function aiErrorText(error: unknown): string {
   const failure = aiFailure(error);
   switch (failure.kind) {
     case 'offline': return 'Cannot reach TaskFlow AI. Is "npm run ai" running?';
-    case 'limit': return "Today's AI limit is used up. Try again tomorrow.";
+    case 'limit': return failure.message ?? "Today's AI limit is used up. Try again tomorrow.";
     case 'busy': return 'The AI model is busy right now. Try again in a minute.';
     case 'slow': return 'TaskFlow AI took too long to answer. Try again.';
     case 'invalid': return failure.message;
@@ -57,12 +57,12 @@ export function aiErrorText(error: unknown): string {
 /** Lesson 3.1: the same kinds from an HttpClient error. Status 0 = the request never got an answer. */
 function httpFailure(e: HttpErrorResponse): AiFailure {
   if (e.status === 0 || e.status === 502) return { kind: 'offline' };
-  if (e.status === 429) return { kind: 'limit' };
+  if (e.status === 429) return { kind: 'limit', message: allowanceMessage(e.error?.error) };
   if (e.status === 503) return { kind: 'busy' };
   if (e.status === 504) return { kind: 'slow' };
   const message = e.error?.error?.message; // our server's JSON error body
   // Lesson 5.2: a 413 ("That photo is too big…") is our own words too
-  if ((e.status === 400 || e.status === 413) && typeof message === 'string') return { kind: 'invalid', message };
+  if ((e.status === 400 || e.status === 401 || e.status === 413) && typeof message === 'string') return { kind: 'invalid', message };
   return { kind: 'failed' };
 }
 
@@ -71,4 +71,18 @@ function rootError(error: unknown): Error {
   let e = error instanceof Error ? error : new Error(String(error));
   while (e.cause instanceof Error) e = e.cause;
   return e;
+}
+
+/** Our server's JSON error body after "Server returned: 401: ": { error: { message } }. */
+function ourError(text: string): { message?: unknown; reason?: unknown } | undefined {
+  try {
+    return JSON.parse(text.replace(/^Server returned: \d+: /, '')).error;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Lesson 6.1: only OUR allowance refusal is shown word for word. Gemini's own 429 is a long technical text: never shown. */
+function allowanceMessage(error: { message?: unknown; reason?: unknown } | undefined): string | undefined {
+  return error?.reason === 'daily-allowance' && typeof error.message === 'string' ? error.message : undefined;
 }

@@ -3,6 +3,8 @@ import { streamFlow } from 'genkit/beta/client';
 import { MarkdownPipe } from '../../shared/markdown.pipe';
 import { aiErrorText, aiFailure } from '../../shared/ai-error';
 import { TaskStore } from '../tasks/task-store';
+import { AuthService } from '../../core/auth/auth.service';
+import { AiUsage } from './ai-usage';
 
 /** One streamed answer: the text so far, and whether the stream has finished. */
 interface Answer {
@@ -38,13 +40,15 @@ const AI_URL = '/ai/summarize'; // same origin: proxy.conf.json sends /ai to the
 
 @Component({
   selector: 'app-assistant-page',
-  imports: [MarkdownPipe],
+  imports: [MarkdownPipe, AiUsage],
   template: `
     <section class="space-y-4">
       <h1 class="text-2xl font-bold">TaskFlow AI</h1>
       <p class="text-sm text-slate-500 dark:text-slate-400" data-testid="ai-count">
         {{ aiTasks().length }} open tasks will be sent to the AI.
       </p>
+      <!-- Lesson 6.1: what today's questions cost. Asked again after every finished answer -->
+      <app-ai-usage [refresh]="answers()" />
 
       <form class="flex gap-2" (submit)="$event.preventDefault(); ask()">
         <input #q class="flex-1 rounded border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-900"
@@ -97,6 +101,7 @@ const AI_URL = '/ai/summarize'; // same origin: proxy.conf.json sends /ai to the
 })
 export default class AssistantPage {
   protected readonly store = inject(TaskStore);
+  private readonly auth = inject(AuthService);
   protected readonly question = signal('What should I focus on today?');
   /** Only what the AI needs: open tasks, short notes, at most 100 (the server's limit). */
   protected readonly aiTasks = computed(() =>
@@ -105,6 +110,8 @@ export default class AssistantPage {
   );
   /** The conversation so far: questions and finished answers. */
   protected readonly messages = signal<ChatMessage[]>([]);
+  /** Lesson 6.1: finished answers. The usage line asks again after each one, not when a question is sent. */
+  protected readonly answers = computed(() => this.messages().filter((m) => m.role === 'model').length);
   protected readonly md = MD;
   /** A NEW object on every click, so asking the same question twice still sends a request. */
   private readonly asked = signal<{ question: string; history: ChatMessage[]; at: number } | undefined>(undefined);
@@ -115,7 +122,8 @@ export default class AssistantPage {
       const state = signal<ResourceStreamItem<Answer>>({ value: { text: '', done: false } });
       // untracked: editing a task must NOT start a new (paid) AI request by itself
       const input = { question: params.question, tasks: untracked(this.aiTasks), history: params.history };
-      const run = streamFlow<string, string>({ url: AI_URL, input, abortSignal });
+      const headers = await this.auth.authHeaders(); // Lesson 6.1: the server meters every user now
+      const run = streamFlow<string, string>({ url: AI_URL, input, headers, abortSignal });
       (async () => {
         try {
           let text = '';

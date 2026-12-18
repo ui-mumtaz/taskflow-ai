@@ -36,3 +36,17 @@ describe('aiErrorText (Lesson 2.1)', () => {
     expect(aiFailure(failed(500, 'secret details'))).toEqual({ kind: 'failed' });
   });
 });
+
+describe('aiErrorText (Lesson 6.1: our own allowance and login)', () => {
+  it('shows our daily-allowance refusal word for word, but never Gemini\'s own 429 text', () => {
+    const ours = { error: { status: 'RESOURCE_EXHAUSTED', reason: 'daily-allowance', message: "You've used today's AI allowance (50,000 tokens). It resets at midnight UTC." } };
+    expect(aiErrorText(failed(429, ours))).toBe("You've used today's AI allowance (50,000 tokens). It resets at midnight UTC.");
+    const gemini = { error: { status: 'RESOURCE_EXHAUSTED', message: 'You exceeded your current quota, please check your plan and billing details…' } };
+    expect(aiErrorText(failed(429, gemini))).toBe("Today's AI limit is used up. Try again tomorrow.");
+  });
+
+  it('shows our 401 in our words: the AI routes need a login now', () => {
+    const body = { error: { status: 'UNAUTHENTICATED', message: 'Log in again to ask TaskFlow AI.' } };
+    expect(aiErrorText(failed(401, body))).toBe('Log in again to ask TaskFlow AI.');
+  });
+});

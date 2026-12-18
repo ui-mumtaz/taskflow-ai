@@ -1,5 +1,6 @@
-import { Component, computed, debounced, input, output, resource, signal } from '@angular/core';
+import { Component, computed, debounced, inject, input, output, resource, signal } from '@angular/core';
 import { aiErrorText } from '../../shared/ai-error';
+import { AuthService } from '../../core/auth/auth.service';
 
 /** Wait this long after the last keystroke before we ask the AI (and pay for it). */
 export const TYPING_PAUSE_MS = 800;
@@ -43,6 +44,7 @@ type HintView =
   `,
 })
 export class AiTitleHint {
+  private readonly auth = inject(AuthService);
   /** What the user has typed so far. */
   readonly draft = input.required<string>();
   /** The user picked the suggestion. */
@@ -65,7 +67,7 @@ export class AiTitleHint {
     loader: async ({ params, abortSignal }) => {
       const res = await fetch('/ai/suggest-title', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...(await this.auth.authHeaders()) }, // Lesson 6.1
         body: JSON.stringify({ data: { draft: params } }),
         signal: abortSignal,
       });

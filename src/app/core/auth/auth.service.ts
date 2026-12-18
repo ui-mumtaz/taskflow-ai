@@ -56,6 +56,15 @@ export class AuthService {
     return this.refreshing;
   }
 
+  /**
+   * Lesson 6.1: the header for AI calls made with fetch (streamFlow, the title hint). The interceptor only sees HttpClient,
+   * so until now those two routes went out without a token, and the AI server answered anyone. Now it meters every user.
+   */
+  async authHeaders(): Promise<Record<string, string>> {
+    if (!(await this.ensureToken())) return {}; // no session: the server answers 401 in our own words
+    return { Authorization: `Bearer ${this.tokens.token()}` };
+  }
+
   /** A usable access token? An expired one gets ONE refresh. false = the session is really over. */
   async ensureToken(): Promise<boolean> {
     const token = this.tokens.token();

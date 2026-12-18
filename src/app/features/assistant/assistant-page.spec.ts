@@ -3,7 +3,7 @@ import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { routes } from '../../app.routes';
 import { TaskStore } from '../tasks/task-store';
-import { answerTaskList, logIn, provideTaskApiTesting } from '../tasks/task-api.testing';
+import { answerTaskList, httpTesting, logIn, provideTaskApiTesting } from '../tasks/task-api.testing';
 import { fakeStream } from './ai-stream.testing';
 
 describe('AssistantPage (Lessons 1.2–1.3: streaming chat)', () => {
@@ -222,5 +222,21 @@ describe('AssistantPage (Lessons 1.2–1.3: streaming chat)', () => {
       expect(text('ai-busy')).toBe('The AI model is busy right now. Ask again in 30 s.');
       expect(text('ai-error')).toBeUndefined();
     });
+  });
+
+  it('sends the login token, and shows what today cost (Lesson 6.1)', async () => {
+    const usage = httpTesting().expectOne('/ai/usage');
+    usage.flush({ model: 'gemini-3.8-flash', calls: 3, tokens: 3214, cost: 0.0041, unpriced: 0, allowance: 50000, left: 46786, cachedAnswers: 2 });
+    await flush();
+    expect(text('ai-usage')).toBe('Today: 3,214 of 50,000 tokens · about $0.0041 · 2 answers from the cache');
+
+    const sse = fakeStream();
+    const fetchMock = vi.fn().mockResolvedValue(sse.response);
+    vi.stubGlobal('fetch', fetchMock);
+    submit();
+    await flush();
+    expect(fetchMock.mock.calls[0][1].headers.Authorization).toMatch(/^Bearer ./); // the server knows who asks
+    await answerWith(sse, 'Do the tests.');
+    httpTesting().expectOne('/ai/usage'); // a finished answer → ask again
   });
 });

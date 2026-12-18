@@ -98,6 +98,16 @@ npx tsx --env-file-if-exists=.env ai/webmcp-agent.mts "Add calling my mum for Sa
 
 Chrome passes whatever the agent sends (we sent `title: 42`): the page checks every input itself.
 
+### What does TaskFlow AI cost? Usage, a daily allowance and a cache (Lesson 6.1)
+
+Every Gemini call is metered on the AI server, per user and per day (UTC): tokens (thinking included, it's billed as output) and dollars at Google's published price (`ai/meter.ts`, `PRICES`; gemini-3.8-flash: $0.75 per 1M input, $3.75 per 1M output, read 2026-12-18). The Assistant page shows today's numbers (`GET /ai/usage`).
+
+- **A daily allowance** per user, checked right **before** the model call (a refusal costs nothing, and a cached answer is still served: it costs nothing either): `AI_DAILY_TOKENS=50000` in `.env`. Over it, the AI routes answer 429 in our own words.
+- **An answer cache**: the same title draft (an hour) or the same question about the same tasks (ten minutes) is answered from memory, 0 tokens. "Plan my week" is never cached: it reads your tasks through a tool.
+- **Every AI route needs a login now.** `/ai/summarize` and `/ai/suggest-title` used to answer anyone who could reach port 3400.
+
+The meter is a Genkit **model middleware** (`use: [...]`), because a tool loop makes several model calls and the answer's `usage` reports only the last one. `npx tsx --env-file-if-exists=.env ai/usage-probe.mts` shows both; `npx tsx ai/meter.test.ts` tests the meter without a key.
+
 ## Code along: one tag per lesson
 
 Each lesson ends with a tag, so you can compare your code at any point:
@@ -132,5 +142,6 @@ git checkout lesson-1.1
 | 5.1 | `lesson-5.1` | **Speak a task.** A 🎤 button on Tasks records a voice note with `MediaRecorder` (behind an injectable `VoiceRecorder`, so tests use a fake microphone), turns it into 16 kHz WAV with Web Audio (Gemini never answered Chrome's own WebM), sends the Blob as raw bytes to `POST /ai/voice-task`, and Gemini hears it: what it heard plus the tasks in it, as structured output. You add each task with a click. 30 s cap, 1 MB server limit, a 60 s deadline (504) and a new `slow` AI failure kind. Its own lazy chunk (`@defer`). Fix: `gemini-3.8-flash` refuses `MINIMAL` thinking, so the title helper and Plan my week use `LOW` there too |
 | 5.2 | `lesson-5.2` | **Read your notes from a photo.** A 📷 button on Tasks (`<input type=file accept=image/* capture>`): the browser shrinks the photo to 1,600 px with a canvas (behind an injectable `PhotoShrinker`), sends it as raw bytes to `POST /ai/photo-tasks`, and Gemini returns what it read, how many notes it couldn't read, and the tasks. Add each with a click. The voice and photo routes now share one `mediaRoute` (type, size, login, 60 s deadline, errors); a 413 shows the server's own words. Fix: Gemini sometimes put the day in both fields ("Thursday · Thursday"); `notesFor` now drops notes that only repeat the day |
 | 5.3 | `lesson-5.3` | **WebMCP: an AI agent in your browser, and you approve.** The Tasks page registers `list_tasks`, `propose_add_task` and `propose_complete_task` with Angular's `declareExperimentalWebMcpTool` (unregistered on destroy via an `AbortSignal`, and only once the list is loaded). A propose tool waits for your Approve or No on the page (an `AgentInbox` of signals, 2-minute limit, cancelled if the agent gives up), checks its input with zod/mini, and tells the agent what really happened (`markDone` is pessimistic). A Gemini agent (`ai/webmcp-agent.mts`) reads the page's tools over the DevTools protocol, like Chrome's inspector extension |
+| 6.1 | `lesson-6.1` | **Cost control.** A Genkit model middleware meters every model call per user (tokens, thinking included, and dollars at the published price): `usage` on an answer covers only the LAST call of a tool loop (measured: 124 of 210 tokens). A daily allowance checked before the call (429 in our own words), an answer cache for titles and summaries (0 tokens, 0.6 s instead of minutes), a login on every AI route, and `GET /ai/usage` on the Assistant page. `DecimalPipe` cost 6.43 kB of main: `toLocaleString` instead |
 
 📺 Playlist: [AI Learning Stack on YouTube](https://www.youtube.com/@AILearningStack)

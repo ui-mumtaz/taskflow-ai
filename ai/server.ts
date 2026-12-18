@@ -2,12 +2,16 @@
 // and "Plan my week": one sentence in, a checked list of tasks out. Lesson 3.2: Gemini reads your open tasks first (a tool).
 // Lesson 5.1: speak a task. A voice note in, what Gemini heard and the tasks in it out.
 // Lesson 5.2: a photo of your notes (a whiteboard, sticky notes) in, what Gemini read and the tasks in it out.
+// Lesson 6.1: cost control. Every model call is metered per user (tokens and dollars), each user has a daily allowance
+// checked BEFORE the call, and a repeated question is answered from a cache. GET /ai/usage → today's numbers.
 //   npm run ai  → http://localhost:3400/ai/summarize · /ai/suggest-title · /ai/plan-week · /ai/voice-task · /ai/photo-tasks
 // The Gemini key is read from .env (GEMINI_API_KEY). It never reaches the browser.
 import express from 'express';
 import { GenkitError, genkit, z } from 'genkit';
 import { googleAI } from '@genkit-ai/google-genai';
+import type { ModelMiddleware } from 'genkit/model';
 import { dropKnown } from './plan-check';
+import { AnswerCache, Meter } from './meter';
 
 if (!process.env.GEMINI_API_KEY) {
   console.error('GEMINI_API_KEY is missing. Copy .env.example to .env and paste your key from https://aistudio.google.com/apikey');
@@ -22,6 +26,26 @@ const MODEL = process.env.GEMINI_MODEL ?? 'gemini-3.8-flash';
 // Lesson 5.1: the least thinking a quick answer needs. MINIMAL was measured on gemini-3.5-flash (Lessons 2.3, 3.1);
 // gemini-3.8-flash refuses it with a 400 ("THINKING_LEVEL_MINIMAL is not supported for this model"). Override per model.
 const QUICK_THINKING = process.env.GEMINI_QUICK_THINKING ?? (MODEL.startsWith('gemini-3.5') ? 'MINIMAL' : 'LOW');
+
+// Lesson 6.1: tokens per user per day (UTC), checked before every model call. GET /ai/usage shows where you are.
+const meter = new Meter(Number(process.env.AI_DAILY_TOKENS ?? 50_000));
+
+/** Lesson 6.1: a model middleware runs around EVERY model call, the tool loop's included. The answer's `usage` does not:
+ * it reports the last call only, so a plan with a tool round was logged smaller than it was since Lesson 3.2. */
+function metered(context: { auth?: { user?: string } } | undefined, route: string): ModelMiddleware {
+  return async (req, next) => {
+    const res = await next(req);
+    const call = meter.record(context?.auth?.user ?? 'unknown', route, MODEL, res.usage ?? {});
+    const cached = call.usage.cachedContentTokens ? ` (${call.usage.cachedContentTokens} cached)` : '';
+    console.log(`  meter ${route}: ${call.tokens} tokens${cached}, ${call.cost === null ? 'no price' : `$${call.cost.toFixed(6)}`}`);
+    return res;
+  };
+}
+
+// Lesson 6.1: answers we may reuse. Only where the same input must give the same answer: a title, a summary of the same tasks.
+// Never "Plan my week": it reads your open tasks through a tool, and those change.
+const titles = new AnswerCache<string>(500, 60 * 60_000); // an hour
+const summaries = new AnswerCache<string>(200, 10 * 60_000); // ten minutes: tasks change during a day
 
 // Limits = cost control: every character we send to Gemini is paid for as input tokens.
 const TaskSchema = z.object({ title: z.string().max(200), notes: z.string().max(300), done: z.boolean() });
@@ -42,7 +66,7 @@ export const summarizeTasks = ai.defineFlow(
     outputSchema: z.string(),
     streamSchema: z.string(), // each chunk is a piece of the answer's text
   },
-  async ({ tasks, question, history }, { sendChunk, abortSignal }) => {
+  async ({ tasks, question, history }, { sendChunk, abortSignal, context }) => {
     const list = tasks.map((t) => `- [${t.done ? 'x' : ' '}] ${t.title}${t.notes ? ` (${t.notes})` : ''}`).join('\n');
     console.log(`prompt: ${tasks.length} tasks, ${list.length} characters, ${history.length} history messages`);
     const started = Date.now();
@@ -52,6 +76,7 @@ export const summarizeTasks = ai.defineFlow(
       messages: history.map((m) => ({ role: m.role, content: [{ text: m.text }] })), // the conversation so far
       prompt: `My tasks ([x] = done):\n${list}\n\n${question}`,
       config: { thinkingConfig: { thinkingLevel: 'LOW' } }, // a summary needs no deep reasoning
+      use: [metered(context, 'summarize')],
       abortSignal, // the browser went away (Stop, new question, closed tab) → stop paying for tokens
     });
     abortSignal.addEventListener('abort', () => console.log(`aborted by the client after ${Date.now() - started} ms`));
@@ -72,7 +97,7 @@ const DraftSchema = z.object({ draft: z.string().trim().min(3).max(80) });
 
 export const suggestTitle = ai.defineFlow(
   { name: 'suggestTitle', inputSchema: DraftSchema, outputSchema: z.string() },
-  async ({ draft }, { abortSignal }) => {
+  async ({ draft }, { abortSignal, context }) => {
     const started = Date.now();
     const { text, usage } = await ai.generate({
       model: googleAI.model(MODEL),
@@ -80,6 +105,7 @@ export const suggestTitle = ai.defineFlow(
       prompt: draft,
       // a 4-word title needs no reasoning: LOW spent 183 thinking tokens (and 40 s) on "Fix Safari login bug"
       config: { thinkingConfig: { thinkingLevel: QUICK_THINKING } },
+      use: [metered(context, 'suggest-title')],
       abortSignal,
     });
     const title = text.trim().replace(/^["']|["'.]$/g, '').slice(0, 80);
@@ -142,6 +168,7 @@ export const planWeek = ai.defineFlow(
       output: { schema: PlanSchema },
       config: { thinkingConfig: { thinkingLevel: QUICK_THINKING } },
       context, // the user's token travels with the request, down to the tool
+      use: [metered(context, 'plan-week')], // both calls: the tool round and the answer
       abortSignal,
     });
     if (!output) throw new GenkitError({ status: 'INTERNAL', message: 'The model returned no plan.' });
@@ -169,7 +196,7 @@ const VoiceInputSchema = z.object({ audio: z.string().min(1), contentType: z.enu
 
 export const voiceTask = ai.defineFlow(
   { name: 'voiceTask', inputSchema: VoiceInputSchema, outputSchema: VoiceSchema },
-  async ({ audio, contentType }, { abortSignal }) => {
+  async ({ audio, contentType }, { abortSignal, context }) => {
     const started = Date.now();
     const { output, usage } = await ai.generate({
       model: googleAI.model(MODEL),
@@ -179,6 +206,7 @@ export const voiceTask = ai.defineFlow(
       prompt: [{ media: { url: `data:${contentType};base64,${audio}`, contentType } }],
       output: { schema: VoiceSchema },
       config: { thinkingConfig: { thinkingLevel: QUICK_THINKING } },
+      use: [metered(context, 'voice-task')],
       abortSignal,
     });
     if (!output) throw new GenkitError({ status: 'INTERNAL', message: 'The model returned no answer.' });
@@ -202,7 +230,7 @@ const PhotoInputSchema = z.object({ image: z.string().min(1), contentType: z.enu
 
 export const photoTasks = ai.defineFlow(
   { name: 'photoTasks', inputSchema: PhotoInputSchema, outputSchema: PhotoSchema },
-  async ({ image, contentType }, { abortSignal }) => {
+  async ({ image, contentType }, { abortSignal, context }) => {
     const started = Date.now();
     const { output, usage } = await ai.generate({
       model: googleAI.model(MODEL),
@@ -212,6 +240,7 @@ export const photoTasks = ai.defineFlow(
       prompt: [{ media: { url: `data:${contentType};base64,${image}`, contentType } }],
       output: { schema: PhotoSchema },
       config: { thinkingConfig: { thinkingLevel: QUICK_THINKING } },
+      use: [metered(context, 'photo-tasks')],
       abortSignal,
     });
     if (!output) throw new GenkitError({ status: 'INTERNAL', message: 'The model returned no answer.' });
@@ -240,10 +269,23 @@ app.post('/ai/summarize', async (req, res) => {
     res.status(400).json({ error: { status: 'INVALID_ARGUMENT', message } });
     return;
   }
+  const who = await loggedIn(req, res, 'ask TaskFlow AI'); // Lesson 6.1: before, anyone who could reach :3400 spent our tokens
+  if (!who) return;
+  // Lesson 6.1: the same question about the same tasks (and the same chat so far) → the same answer, at no cost
+  const key = AnswerCache.key(MODEL, input.data);
+  const cached = summaries.get(key);
+  if (cached !== undefined) {
+    meter.cacheHit(who.user);
+    console.log(`summarize: answered from the cache (${cached.length} characters, 0 tokens)`);
+    start(); send({ message: cached }); send({ result: cached }); res.end();
+    return;
+  }
+  if (!withinAllowance(who.user, res)) return;
   try {
-    const { stream, output } = summarizeTasks.stream(input.data, { abortSignal: abort.signal });
+    const { stream, output } = summarizeTasks.stream(input.data, { abortSignal: abort.signal, context: { auth: who } });
     for await (const chunk of stream) { start(); send({ message: chunk }); }
     const result = await output;
+    summaries.set(key, result); // only a whole answer: a stopped stream is never cached
     start(); send({ result });
   } catch (e) {
     if (abort.signal.aborted) return; // nobody is listening any more
@@ -267,9 +309,23 @@ app.post('/ai/suggest-title', async (req, res) => {
     res.status(400).json({ error: { status: 'INVALID_ARGUMENT', message } });
     return;
   }
+  const who = await loggedIn(req, res, 'get title ideas');
+  if (!who) return;
+  // a draft is the whole input: "fix login safari thing" gets the same title for everyone, so one cache for all users
+  const key = AnswerCache.key(MODEL, input.data.draft.toLowerCase().replace(/\s+/g, ' '));
+  const cached = titles.get(key);
+  if (cached !== undefined) {
+    meter.cacheHit(who.user);
+    console.log(`suggest-title #${n}: "${input.data.draft}" → "${cached}" from the cache, 0 tokens`);
+    res.json({ result: cached });
+    return;
+  }
+  if (!withinAllowance(who.user, res)) return;
   console.log(`suggest-title #${n}: "${input.data.draft}"`);
   try {
-    res.json({ result: await suggestTitle(input.data, { abortSignal: abort.signal }) });
+    const result = await suggestTitle(input.data, { abortSignal: abort.signal, context: { auth: who } });
+    titles.set(key, result);
+    res.json({ result });
   } catch (e) {
     if (abort.signal.aborted) return;
     const status = e instanceof GenkitError ? e.status : 'INTERNAL';
@@ -279,13 +335,33 @@ app.post('/ai/suggest-title', async (req, res) => {
 
 // Lesson 3.2: check the login BEFORE paying for a model call. A 401 lets the app refresh its token and retry.
 // Lesson 5.1: shared by plan-week and voice-task. Returns the Authorization header, or answers the request itself.
-async function loggedIn(req: express.Request, res: express.Response, what: string): Promise<string | null> {
+// Lesson 6.1: every AI route now.
+async function loggedIn(req: express.Request, res: express.Response, what: string): Promise<{ authorization: string; user: string } | null> {
   const authorization = req.headers.authorization ?? '';
   const me = await fetch(`${TASKS_API}/auth/me`, { headers: { Authorization: authorization } }).catch(() => null);
-  if (me?.ok) return authorization;
-  res.status(me ? 401 : 503).json({ error: { status: me ? 'UNAUTHENTICATED' : 'UNAVAILABLE', message: me ? `Log in again to ${what}.` : 'The task server is not running.' } });
-  return null;
+  if (!me?.ok) {
+    res.status(me ? 401 : 503).json({ error: { status: me ? 'UNAUTHENTICATED' : 'UNAVAILABLE', message: me ? `Log in again to ${what}.` : 'The task server is not running.' } });
+    return null;
+  }
+  return { authorization, user: String(((await me.json()) as { id: string | number }).id) };
 }
+
+/** Lesson 6.1: right before a model call, never earlier. A cached answer is free, so it's served even over the allowance. */
+function withinAllowance(user: string, res: express.Response): boolean {
+  if (meter.allows(user)) return true;
+  const t = meter.today(user);
+  console.log(`allowance: user ${user} used ${t.tokens} of ${t.allowance} tokens today, refused before the model call`);
+  res.status(429).json({ error: { status: 'RESOURCE_EXHAUSTED', reason: 'daily-allowance', message: `You've used today's AI allowance (${t.allowance.toLocaleString('en-US')} tokens). It resets at midnight UTC.` } });
+  return false;
+}
+
+// Lesson 6.1: today's numbers for the logged-in user. Free: no model call.
+app.get('/ai/usage', async (req, res) => {
+  const me = await fetch(`${TASKS_API}/auth/me`, { headers: { Authorization: req.headers.authorization ?? '' } }).catch(() => null);
+  if (!me?.ok) { res.status(me ? 401 : 503).json({ error: { status: 'UNAUTHENTICATED', message: 'Log in again to see your AI usage.' } }); return; }
+  const user = String(((await me.json()) as { id: string | number }).id);
+  res.json({ model: MODEL, ...meter.today(user) });
+});
 
 // Lesson 3.1: one JSON answer, no streaming: half a plan is no use.
 app.post('/ai/plan-week', async (req, res) => {
@@ -297,10 +373,11 @@ app.post('/ai/plan-week', async (req, res) => {
     res.status(400).json({ error: { status: 'INVALID_ARGUMENT', message } });
     return;
   }
-  const authorization = await loggedIn(req, res, 'plan your week');
-  if (!authorization) return;
+  const who = await loggedIn(req, res, 'plan your week');
+  if (!who) return;
+  if (!withinAllowance(who.user, res)) return;
   try {
-    res.json({ result: await planWeek(input.data, { abortSignal: abort.signal, context: { auth: { authorization } } }) });
+    res.json({ result: await planWeek(input.data, { abortSignal: abort.signal, context: { auth: who } }) });
   } catch (e) {
     if (abort.signal.aborted) return;
     const status = e instanceof GenkitError ? e.status : 'INTERNAL';
@@ -311,7 +388,7 @@ app.post('/ai/plan-week', async (req, res) => {
 // Lesson 5.1: a file comes as it is, raw bytes (no JSON, no base64 on the way in: a third smaller).
 // Lesson 5.2: the second media route, so the checks live in one place: type, size, login, a deadline, errors.
 async function mediaRoute<T extends string>(req: express.Request, res: express.Response, opts: {
-  name: string; types: readonly T[]; what: string; minBytes: number; run: (base64: string, type: T, abortSignal: AbortSignal) => Promise<unknown>;
+  name: string; types: readonly T[]; what: string; minBytes: number; run: (base64: string, type: T, abortSignal: AbortSignal, who: { authorization: string; user: string }) => Promise<unknown>;
 }): Promise<void> {
   const abort = new AbortController();
   res.on('close', () => { if (!res.writableFinished) abort.abort(); });
@@ -321,15 +398,16 @@ async function mediaRoute<T extends string>(req: express.Request, res: express.R
     res.status(400).json({ error: { status: 'INVALID_ARGUMENT', message: `Send ${opts.what}: ${opts.types.join(', ')}.` } });
     return;
   }
-  const authorization = await loggedIn(req, res, opts.name === 'voice-task' ? 'speak a task' : 'read your notes');
-  if (!authorization) return;
+  const who = await loggedIn(req, res, opts.name === 'voice-task' ? 'speak a task' : 'read your notes');
+  if (!who) return;
+  if (!withinAllowance(who.user, res)) return;
   console.log(`${opts.name}: ${type}, ${(req.body.length / 1024).toFixed(1)} kB`);
   // Lesson 5.1: a real voice note waited 150 s with no answer, and the page said "Listening…" the whole time.
   // Stop waiting after 60 s: the user gets an answer, and we stop the model call.
   const deadline = AbortSignal.timeout(VOICE_TIMEOUT_MS);
   try {
     const signal = AbortSignal.any([abort.signal, deadline]);
-    res.json({ result: await opts.run(req.body.toString('base64'), type, signal) });
+    res.json({ result: await opts.run(req.body.toString('base64'), type, signal, who) });
   } catch (e) {
     if (abort.signal.aborted) return;
     if (deadline.aborted) {
@@ -345,12 +423,12 @@ async function mediaRoute<T extends string>(req: express.Request, res: express.R
 // The app sends 16 kHz mono WAV: 32 kB a second, 960 kB for its 30-second cap. 1 MB is the most we take.
 app.post('/ai/voice-task', express.raw({ type: 'audio/*', limit: '1mb' }), (req, res) =>
   mediaRoute(req, res, { name: 'voice-task', types: AUDIO_TYPES, what: 'a voice recording', minBytes: 1000,
-    run: (audio, contentType, abortSignal) => voiceTask({ audio, contentType }, { abortSignal }) }));
+    run: (audio, contentType, abortSignal, who) => voiceTask({ audio, contentType }, { abortSignal, context: { auth: who } }) }));
 
 // Lesson 5.2: the app shrinks a photo to at most 1,600 px (a JPEG of a few hundred kB). 2 MB is the most we take.
 app.post('/ai/photo-tasks', express.raw({ type: 'image/*', limit: '2mb' }), (req, res) =>
   mediaRoute(req, res, { name: 'photo-tasks', types: IMAGE_TYPES, what: 'a photo', minBytes: 1000,
-    run: (image, contentType, abortSignal) => photoTasks({ image, contentType }, { abortSignal }) }));
+    run: (image, contentType, abortSignal, who) => photoTasks({ image, contentType }, { abortSignal, context: { auth: who } }) }));
 
 // Lesson 5.1: express.raw answers a too-big body with its own HTML page. Our app reads JSON errors.
 app.use((err: { type?: string; status?: number }, _req: express.Request, res: express.Response, next: express.NextFunction) => {
