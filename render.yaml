@@ -1,0 +1,28 @@
+# AI 6.3: TaskFlow AI on Render's free plan: ONE web service.
+#   The API (server/api.mjs) serves the built Angular app, /api and /healthz on Render's $PORT,
+#   and passes /ai/... to the Genkit server on 127.0.0.1:3400 (server/host-start.mjs starts both).
+#   Free plan: it sleeps after 15 idle minutes (about a minute to wake) and its files reset, so tasks
+#   go back to the seed on every restart. Fine for a demo, not for real data.
+services:
+  - type: web
+    name: taskflow-ai
+    runtime: node
+    plan: free
+    region: singapore
+    buildCommand: npm ci && npx ng build
+    startCommand: node server/host-start.mjs
+    healthCheckPath: /healthz
+    autoDeployTrigger: checksPass # deploy only after the GitHub checks (.github/workflows/ci.yml) pass
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: GEMINI_API_KEY # you type it in the dashboard; never in the repo
+        sync: false
+      - key: TASKFLOW_USERS # [{"id":"u1","username":"…","password":"…","name":"…"}], not the repo's demo passwords
+        sync: false
+      - key: TOKEN_SECRET # signs the login tokens
+        generateValue: true
+      - key: AI_DAILY_TOKENS # per user per day (Lesson 6.1): a public demo gets a small allowance
+        value: "20000"
+      - key: API_DELAY # the 600 ms teaching delay is for localhost only
+        value: "0"

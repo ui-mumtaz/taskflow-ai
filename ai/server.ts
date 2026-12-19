@@ -204,4 +204,8 @@ app.use((err: { type?: string; status?: number }, _req: express.Request, res: ex
   next(err);
 });
 
-app.listen(3400, () => console.log(`TaskFlow AI on http://localhost:3400 (${MODEL}, quick thinking ${QUICK_THINKING})`));
+// AI 6.3: on the host the AI server listens only on 127.0.0.1; the API in front of it is the one public port.
+const AI_PORT = Number(process.env.AI_PORT ?? 3400);
+const AI_HOST = process.env.AI_HOST; // unset locally: every interface, as before
+const ready = () => console.log(`TaskFlow AI on http://${AI_HOST ?? 'localhost'}:${AI_PORT} (${MODEL}, quick thinking ${QUICK_THINKING})`);
+if (AI_HOST) app.listen(AI_PORT, AI_HOST, ready); else app.listen(AI_PORT, ready);

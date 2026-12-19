@@ -16,7 +16,7 @@
 //   Only "approve" changes a task. Agents still get 403 on every write to /api/tasks.
 // 19.8: node server/api.mjs --app dist/task-manager/browser → ALSO serves the built app on the same port:
 //   /api/... → the API, a real file → that file, any other path (/board, /tasks/t2) → index.html.
-import { createServer } from 'node:http';
+import { createServer, request } from 'node:http';
 import { extname, join, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
@@ -26,14 +26,17 @@ const PORT = Number(process.env.PORT ?? 3000);
 const DELAY = Number(process.env.API_DELAY ?? 600);
 const SEED = new URL('./tasks.seed.json', import.meta.url);
 const DB = new URL('./tasks.db.json', import.meta.url);
-const USERS = JSON.parse(readFileSync(new URL('./users.json', import.meta.url), 'utf8'));
+// AI 6.3: a public deployment must not use the demo passwords from the repo. TASKFLOW_USERS (a JSON array, set as a
+// secret on the host) replaces server/users.json; locally nothing changes.
+const USERS = JSON.parse(process.env.TASKFLOW_USERS ?? readFileSync(new URL('./users.json', import.meta.url), 'utf8'));
 const TOKEN_SECONDS = Number(process.env.TOKEN_SECONDS ?? 300);
-const SECRET = 'taskflow-dev-secret';
+const SECRET = process.env.TOKEN_SECRET ?? 'taskflow-dev-secret'; // AI 6.3: a real secret on the host, or anyone can sign tokens
 const appArg = process.argv.indexOf('--app');
 const APP = appArg > 0 ? resolve(process.argv[appArg + 1]) : null; // the built app, or null (API only)
 const DEV = !APP; // the dev switches below exist ONLY for npm run api, never next to the built app
 const corsArg = process.argv.indexOf('--cors');
 const CORS = corsArg > 0 ? process.argv[corsArg + 1] : null; // the ONE other origin allowed to call us, e.g. the hosting site
+const AI_UPSTREAM = process.env.AI_UPSTREAM ?? null; // AI 6.3: e.g. http://127.0.0.1:3400 → /ai/... goes to the Genkit server
 
 if (!existsSync(DB)) { try { copyFileSync(SEED, DB); } catch { /* read-only: we read the seed below */ } }
 let tasks = JSON.parse(readFileSync(existsSync(DB) ? DB : SEED, 'utf8'));
@@ -113,6 +116,8 @@ export async function handle(req, res) {
       return res.end();
     }
   }
+  if (url.pathname === '/healthz') return send(res, 200, { ok: true }); // AI 6.3: the host's health check, no delay, no login
+  if (api === 'ai' && AI_UPSTREAM) return proxyAi(req, res); // AI 6.3: one origin for the app, /api and /ai
   if (api !== 'api') return APP ? serveApp(url.pathname, res) : send(res, 404, { message: 'Not found' });
   await new Promise((r) => setTimeout(r, DELAY));
 
@@ -265,6 +270,18 @@ async function proposalsRoute(req, res, user, mine, id, verb) {
     console.error(e);
     return send(res, 500, { message: 'The server could not save that.' });
   }
+}
+
+// --- AI 6.3: /ai/... → the Genkit server (same machine). Piped both ways, so a streamed answer streams through. ---
+function proxyAi(req, res) {
+  const target = new URL(req.url, AI_UPSTREAM);
+  const up = request(target, { method: req.method, headers: { ...req.headers, host: target.host } }, (r) => {
+    res.writeHead(r.statusCode ?? 502, r.headers);
+    r.pipe(res);
+  });
+  up.on('error', () => { if (!res.headersSent) send(res, 502, { message: 'The AI server is not reachable.' }); else res.end(); });
+  res.on('close', () => up.destroy()); // the user stopped: stop the model call too
+  req.pipe(up);
 }
 
 // --- the built app (only with --app) ---

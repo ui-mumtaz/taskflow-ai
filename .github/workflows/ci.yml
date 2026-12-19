@@ -1,0 +1,47 @@
+# AI 6.3: the gate. Render deploys a commit only when these checks pass (autoDeployTrigger: checksPass).
+name: checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npx ng test --watch=false # 116 tests, fake answers, no key
+      - run: npx tsx ai/evals/checks.test.ts # the eval's own checks
+      - run: npx tsx ai/meter.test.ts
+      - run: npx ng build
+
+  eval:
+    # The real model, only when a prompt, a flow or the eval set changed: the free tier allows 20 requests a day.
+    needs: test-and-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2 }
+      - id: changed
+        run: |
+          if git diff --name-only HEAD~1 HEAD | grep -qE '^ai/(flows\.ts|evals/)'; then echo "run=yes" >> "$GITHUB_OUTPUT"; else echo "run=no" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.changed.outputs.run == 'yes' || github.event_name == 'workflow_dispatch'
+        uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - if: steps.changed.outputs.run == 'yes' || github.event_name == 'workflow_dispatch'
+        run: npm ci
+      - if: steps.changed.outputs.run == 'yes' || github.event_name == 'workflow_dispatch'
+        name: npm run eval (titles, against the saved 3.6 run)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-3.6-flash
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then echo "No GEMINI_API_KEY secret: add it under Settings → Secrets and variables → Actions."; exit 1; fi
+          npm run eval -- --only titles --baseline ai/evals/titles-3.6.json
+        # exit 1 = a check got worse, exit 2 = the run is incomplete (503s, quota): both stop the deploy.
+      - if: steps.changed.outputs.run == 'no' && github.event_name != 'workflow_dispatch'
+        run: echo "No prompt, flow or eval change in this commit, so no model calls."
