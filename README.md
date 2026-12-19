@@ -108,6 +108,22 @@ Every Gemini call is metered on the AI server, per user and per day (UTC): token
 
 The meter is a Genkit **model middleware** (`use: [...]`), because a tool loop makes several model calls and the answer's `usage` reports only the last one. `npx tsx --env-file-if-exists=.env ai/usage-probe.mts` shows both; `npx tsx ai/meter.test.ts` tests the meter without a key.
 
+### Did a new prompt or model make it worse? Evals (Lesson 6.2)
+
+`npm run eval` runs the real flows (no server needed) on a fixed set of inputs (`ai/evals/cases.ts`: 8 title drafts, 5 "Plan my week" sentences) and scores every answer:
+
+- **Code checks** (`ai/evals/checks.ts`) for every rule code can check: one line, 60 characters, no quotes or Markdown, the words the draft must keep; for a plan: how many new tasks, each on the right day, what you already have, and nothing an injected task asked for. Tested without a key: `npx tsx ai/evals/checks.test.ts`.
+- **A judge** for meaning (`ai/evals/judge.ts`; another model, `EVAL_JUDGE_MODEL`, default `gemini-3.5-flash-lite`, or `openai/gpt-5.4-mini` with `OPENAI_API_KEY` through `@genkit-ai/compat-oai`): does the title start with a verb, and is it still the same task?
+- "Plan my week" reads its open tasks from a **fake task API** the runner starts, so each case decides what you already have.
+
+```bash
+npm run eval -- --save ai/evals/baseline.json       # keep a run as the bar
+npm run eval -- --baseline ai/evals/baseline.json   # compare: exit code 1 if any check got worse
+npm run eval -- --only titles · --case safari · --repeat 3 · --no-judge
+```
+
+One run is 18 app requests (a plan makes 2: the tool round and the answer) plus 8 for the judge. The free tier allows 20 requests a day **per model**, so the judge runs on another model. A daily-quota error stops the run, and a partial run is never saved as a baseline. Failed tries count too: on a busy day, 503 retries can use up the 20 before the run finishes (measured: 7 answers + 12 failed tries + 1 check request = 20). `ai/evals/titles-3.6.json` is a saved run of the 8 title cases on gemini-3.6-flash.
+
 ## Code along: one tag per lesson
 
 Each lesson ends with a tag, so you can compare your code at any point:
@@ -143,5 +159,6 @@ git checkout lesson-1.1
 | 5.2 | `lesson-5.2` | **Read your notes from a photo.** A 📷 button on Tasks (`<input type=file accept=image/* capture>`): the browser shrinks the photo to 1,600 px with a canvas (behind an injectable `PhotoShrinker`), sends it as raw bytes to `POST /ai/photo-tasks`, and Gemini returns what it read, how many notes it couldn't read, and the tasks. Add each with a click. The voice and photo routes now share one `mediaRoute` (type, size, login, 60 s deadline, errors); a 413 shows the server's own words. Fix: Gemini sometimes put the day in both fields ("Thursday · Thursday"); `notesFor` now drops notes that only repeat the day |
 | 5.3 | `lesson-5.3` | **WebMCP: an AI agent in your browser, and you approve.** The Tasks page registers `list_tasks`, `propose_add_task` and `propose_complete_task` with Angular's `declareExperimentalWebMcpTool` (unregistered on destroy via an `AbortSignal`, and only once the list is loaded). A propose tool waits for your Approve or No on the page (an `AgentInbox` of signals, 2-minute limit, cancelled if the agent gives up), checks its input with zod/mini, and tells the agent what really happened (`markDone` is pessimistic). A Gemini agent (`ai/webmcp-agent.mts`) reads the page's tools over the DevTools protocol, like Chrome's inspector extension |
 | 6.1 | `lesson-6.1` | **Cost control.** A Genkit model middleware meters every model call per user (tokens, thinking included, and dollars at the published price): `usage` on an answer covers only the LAST call of a tool loop (measured: 124 of 210 tokens). A daily allowance checked before the call (429 in our own words), an answer cache for titles and summaries (0 tokens, 0.6 s instead of minutes), a login on every AI route, and `GET /ai/usage` on the Assistant page. `DecimalPipe` cost 6.43 kB of main: `toLocaleString` instead |
+| 6.2 | `lesson-6.2` | **Evals: did a new prompt or model make it worse?** The flows move to `ai/flows.ts` so `npm run eval` can call them directly. 8 title drafts and 5 Plan my week cases (a fake task API per case, two prompt-injection cases), code checks with their own tests, a judge on another model for meaning (Gemini, or OpenAI with `EVAL_JUDGE_MODEL`), `--save` a run as the bar and `--baseline` to compare check by check (exit 0/1/2). A friendlier prompt broke 6 of 8 titles (Markdown stars, a lost verb). The judge found a bug in 6.1's meter: every call was priced at the app's model |
 
 📺 Playlist: [AI Learning Stack on YouTube](https://www.youtube.com/@AILearningStack)

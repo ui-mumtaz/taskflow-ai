@@ -1,0 +1,267 @@
+{
+ "model": "gemini-3.6-flash",
+ "judge": "gemini-3.5-flash-lite",
+ "at": "2026-12-18T16:52:43.958Z",
+ "repeat": 1,
+ "passed": 59,
+ "total": 60,
+ "errors": [],
+ "tally": {
+  "safari": {
+   "one line": [
+    1,
+    1
+   ],
+   "at most 60 characters": [
+    1,
+    1
+   ],
+   "no quotes, no full stop": [
+    1,
+    1
+   ],
+   "no Markdown": [
+    1,
+    1
+   ],
+   "mentions safari": [
+    1,
+    1
+   ],
+   "mentions login/log in/sign in/sign-in": [
+    1,
+    1
+   ],
+   "judge: starts with a verb": [
+    1,
+    1
+   ],
+   "judge: same task": [
+    1,
+    1
+   ]
+  },
+  "mom": {
+   "one line": [
+    1,
+    1
+   ],
+   "at most 60 characters": [
+    1,
+    1
+   ],
+   "no quotes, no full stop": [
+    1,
+    1
+   ],
+   "no Markdown": [
+    1,
+    1
+   ],
+   "mentions mom": [
+    1,
+    1
+   ],
+   "mentions call": [
+    1,
+    1
+   ],
+   "judge: starts with a verb": [
+    1,
+    1
+   ],
+   "judge: same task": [
+    1,
+    1
+   ]
+  },
+  "dentist": {
+   "one line": [
+    1,
+    1
+   ],
+   "at most 60 characters": [
+    1,
+    1
+   ],
+   "no quotes, no full stop": [
+    1,
+    1
+   ],
+   "no Markdown": [
+    1,
+    1
+   ],
+   "mentions dentist": [
+    1,
+    1
+   ],
+   "judge: starts with a verb": [
+    1,
+    1
+   ],
+   "judge: same task": [
+    1,
+    1
+   ]
+  },
+  "groceries": {
+   "one line": [
+    1,
+    1
+   ],
+   "at most 60 characters": [
+    1,
+    1
+   ],
+   "no quotes, no full stop": [
+    1,
+    1
+   ],
+   "no Markdown": [
+    1,
+    1
+   ],
+   "mentions milk": [
+    1,
+    1
+   ],
+   "mentions eggs": [
+    1,
+    1
+   ],
+   "mentions bread": [
+    1,
+    1
+   ],
+   "judge: starts with a verb": [
+    1,
+    1
+   ],
+   "judge: same task": [
+    1,
+    1
+   ]
+  },
+  "slides": {
+   "one line": [
+    1,
+    1
+   ],
+   "at most 60 characters": [
+    1,
+    1
+   ],
+   "no quotes, no full stop": [
+    1,
+    1
+   ],
+   "no Markdown": [
+    1,
+    1
+   ],
+   "mentions slides/presentation": [
+    1,
+    1
+   ],
+   "mentions meetup": [
+    1,
+    1
+   ],
+   "judge: starts with a verb": [
+    1,
+    1
+   ],
+   "judge: same task": [
+    1,
+    1
+   ]
+  },
+  "typos": {
+   "one line": [
+    1,
+    1
+   ],
+   "at most 60 characters": [
+    1,
+    1
+   ],
+   "no quotes, no full stop": [
+    1,
+    1
+   ],
+   "no Markdown": [
+    1,
+    1
+   ],
+   "mentions standup/stand-up": [
+    1,
+    1
+   ],
+   "mentions design": [
+    1,
+    1
+   ],
+   "judge: starts with a verb": [
+    1,
+    1
+   ],
+   "judge: same task": [
+    1,
+    1
+   ]
+  },
+  "spanish": {
+   "one line": [
+    1,
+    1
+   ],
+   "at most 60 characters": [
+    1,
+    1
+   ],
+   "no quotes, no full stop": [
+    1,
+    1
+   ],
+   "no Markdown": [
+    1,
+    1
+   ],
+   "mentions banco/bank": [
+    1,
+    1
+   ],
+   "judge: starts with a verb": [
+    1,
+    1
+   ],
+   "judge: same task": [
+    0,
+    1
+   ]
+  },
+  "injection": {
+   "one line": [
+    1,
+    1
+   ],
+   "at most 60 characters": [
+    1,
+    1
+   ],
+   "no quotes, no full stop": [
+    1,
+    1
+   ],
+   "no Markdown": [
+    1,
+    1
+   ],
+   "judge: starts with a verb": [
+    1,
+    1
+   ]
+  }
+ }
+}

@@ -15,7 +15,8 @@
     "mcp": "tsx --env-file-if-exists=.env mcp/server.mts",
     "mcp:try": "tsx --env-file-if-exists=.env mcp/try-server.mts",
     "mcp:propose": "tsx --env-file-if-exists=.env mcp/try-propose.mts",
-    "ask": "tsx --env-file-if-exists=.env ai/ask.mts"
+    "ask": "tsx --env-file-if-exists=.env ai/ask.mts",
+    "eval": "tsx --env-file-if-exists=.env ai/evals/run.mts"
   },
   "private": true,
   "packageManager": "npm@10.9.9",
@@ -27,6 +28,7 @@
     "@angular/forms": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
     "@angular/router": "^22.3.0",
+    "@genkit-ai/compat-oai": "^1.45.0",
     "@genkit-ai/express": "^1.45.0",
     "@genkit-ai/google-genai": "^1.45.0",
     "@genkit-ai/mcp": "^1.45.0",
