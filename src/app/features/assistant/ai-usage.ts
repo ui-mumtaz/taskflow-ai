@@ -1,5 +1,6 @@
 import { httpResource } from '@angular/common/http';
 import { Component, input } from '@angular/core';
+import { AI } from '../../core/auth/token-store';
 
 /** Lesson 6.1: what GET /ai/usage answers. The server counts; the page only shows. */
 export interface AiUsageToday {
@@ -38,6 +39,6 @@ export class AiUsage {
 
   protected readonly usage = httpResource<AiUsageToday>(() => {
     this.refresh();
-    return '/ai/usage';
+    return `${AI}/usage`;
   });
 }

@@ -3,6 +3,7 @@ import { streamFlow } from 'genkit/beta/client';
 import { MarkdownPipe } from '../../shared/markdown.pipe';
 import { TaskStore } from '../tasks/task-store';
 import { AuthService } from '../../core/auth/auth.service';
+import { AI } from '../../core/auth/token-store';
 
 const QUESTION = 'Which ONE open task should I do first? Answer in one short sentence and name the task in bold.';
 
@@ -45,7 +46,7 @@ export class AiFocusCard {
       const state = signal<ResourceStreamItem<string>>({ value: '' });
       const input = { question: QUESTION, tasks: untracked(this.openTasks) };
       const headers = await this.auth.authHeaders(); // Lesson 6.1: the server meters every user now
-      const run = streamFlow<string, string>({ url: '/ai/summarize', input, headers, abortSignal });
+      const run = streamFlow<string, string>({ url: `${AI}/summarize`, input, headers, abortSignal });
       (async () => {
         try {
           let text = '';

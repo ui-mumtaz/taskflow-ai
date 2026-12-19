@@ -14,8 +14,9 @@ export class TokenStore {
   readonly token = signal<string | null>(null);
 }
 
-/** Lesson 3.2: our AI server. It reads your tasks WITH your token, so it gets the token too. */
-export const AI = '/ai';
+/** Lesson 3.2: our AI server. It reads your tasks WITH your token, so it gets the token too.
+ *  AI 6.3: from the environment too: '/ai' (proxy or same server) or a full address (the app on GitHub Pages). */
+export const AI = environment.aiUrl;
 
 /** True for /api, /ai and what's under them, never for another site (and not for /apix). */
 export function isOurApi(url: string): boolean {

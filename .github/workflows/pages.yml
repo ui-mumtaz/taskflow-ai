@@ -1,0 +1,44 @@
+# AI 6.3: the Angular app on GitHub Pages (https://ui-mumtaz.github.io/taskflow-ai/).
+# Pages serves only files: the API and the AI server run on Render (render.yaml); this build calls them by address.
+# The same gate as Render: it runs only after the "checks" workflow passed on main.
+name: pages
+on:
+  workflow_run:
+    workflows: [checks]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }} # exactly the commit that passed
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - name: Backend address (repository variable BACKEND_URL, if set)
+        if: vars.BACKEND_URL != ''
+        run: sed -i "s#https://taskflow-ai.onrender.com#${{ vars.BACKEND_URL }}#" src/environments/environment.pages.ts
+      - run: npx ng build --configuration production,pages
+      - run: cp dist/task-manager/browser/index.html dist/task-manager/browser/404.html # deep links (/taskflow-ai/board) → the app
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: dist/task-manager/browser }
+      - id: deployment
+        uses: actions/deploy-pages@v4

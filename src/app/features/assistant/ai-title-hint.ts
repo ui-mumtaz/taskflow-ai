@@ -1,6 +1,7 @@
 import { Component, computed, debounced, inject, input, output, resource, signal } from '@angular/core';
 import { aiErrorText } from '../../shared/ai-error';
 import { AuthService } from '../../core/auth/auth.service';
+import { AI } from '../../core/auth/token-store';
 
 /** Wait this long after the last keystroke before we ask the AI (and pay for it). */
 export const TYPING_PAUSE_MS = 800;
@@ -65,7 +66,7 @@ export class AiTitleHint {
     },
     // a new draft aborts the request for the old one (abortSignal), and the server stops paying too
     loader: async ({ params, abortSignal }) => {
-      const res = await fetch('/ai/suggest-title', {
+      const res = await fetch(`${AI}/suggest-title`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(await this.auth.authHeaders()) }, // Lesson 6.1
         body: JSON.stringify({ data: { draft: params } }),

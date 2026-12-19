@@ -4,6 +4,7 @@ import { RouterLink } from '@angular/router';
 import { aiErrorText } from '../../shared/ai-error';
 import { TaskStore } from '../tasks/task-store';
 import { DAYS, PlannedTask, notesFor, parsePlanReply, titleFor } from './plan';
+import { AI } from '../../core/auth/token-store';
 
 /** One day of the preview: the tasks for that day, each with its index in the plan (what the checkboxes track). */
 interface DayGroup {
@@ -118,7 +119,7 @@ export default class PlanPage {
   protected readonly plan = httpResource(
     () => {
       const data = this.request();
-      return data ? { url: '/ai/plan-week', method: 'POST', body: { data } } : undefined;
+      return data ? { url: `${AI}/plan-week`, method: 'POST', body: { data } } : undefined;
     },
     { parse: parsePlanReply },
   );

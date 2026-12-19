@@ -68,6 +68,15 @@
                   "with": "src/environments/environment.hosting.ts"
                 }
               ]
+            },
+            "pages": {
+              "baseHref": "/taskflow-ai/",
+              "fileReplacements": [
+                {
+                  "replace": "src/environments/environment.ts",
+                  "with": "src/environments/environment.pages.ts"
+                }
+              ]
             }
           },
           "defaultConfiguration": "production"

@@ -6,6 +6,7 @@ import { TaskStore } from '../tasks/task-store';
 import { PlannedTask, notesFor } from '../plan/plan';
 import { VOICE_RECORDER } from './recorder';
 import { MAX_SECONDS, VoiceReply, micErrorText, parseVoiceReply } from './voice';
+import { AI } from '../../core/auth/token-store';
 
 /** Lesson 2.2's pattern again: everything the voice box can show, as one union. */
 type VoiceView =
@@ -133,7 +134,7 @@ export class VoiceTask {
     }
     try {
       // the Blob is the body: HttpClient sends its bytes with its type ("audio/wav"). No JSON, no base64.
-      const raw = await firstValueFrom(this.http.post('/ai/voice-task', audio));
+      const raw = await firstValueFrom(this.http.post(`${AI}/voice-task`, audio));
       this.view.set({ kind: 'ready', reply: parseVoiceReply(raw) });
     } catch (e) {
       this.view.set({ kind: 'failed', message: aiErrorText(e) });

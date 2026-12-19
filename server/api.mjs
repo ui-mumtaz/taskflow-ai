@@ -35,7 +35,7 @@ const appArg = process.argv.indexOf('--app');
 const APP = appArg > 0 ? resolve(process.argv[appArg + 1]) : null; // the built app, or null (API only)
 const DEV = !APP; // the dev switches below exist ONLY for npm run api, never next to the built app
 const corsArg = process.argv.indexOf('--cors');
-const CORS = corsArg > 0 ? process.argv[corsArg + 1] : null; // the ONE other origin allowed to call us, e.g. the hosting site
+const CORS = corsArg > 0 ? process.argv[corsArg + 1] : (process.env.CORS_ORIGIN ?? null); // the ONE other origin allowed to call us, e.g. the hosting site (AI 6.3: or CORS_ORIGIN on the host)
 const AI_UPSTREAM = process.env.AI_UPSTREAM ?? null; // AI 6.3: e.g. http://127.0.0.1:3400 → /ai/... goes to the Genkit server
 
 if (!existsSync(DB)) { try { copyFileSync(SEED, DB); } catch { /* read-only: we read the seed below */ } }

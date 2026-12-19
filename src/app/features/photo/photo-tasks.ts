@@ -5,6 +5,7 @@ import { aiErrorText } from '../../shared/ai-error';
 import { TaskStore } from '../tasks/task-store';
 import { PlannedTask, notesFor } from '../plan/plan';
 import { PHOTO_SHRINKER, PhotoReply, parsePhotoReply } from './photo';
+import { AI } from '../../core/auth/token-store';
 
 /** Lesson 2.2's pattern, a third time: everything the photo box can show, as one union. */
 type PhotoView =
@@ -108,7 +109,7 @@ export class PhotoTasks {
     this.view.set({ kind: 'reading', preview: this.preview });
     try {
       // like the voice note: the Blob is the body, sent as raw bytes with its own type ("image/jpeg")
-      const raw = await firstValueFrom(this.http.post('/ai/photo-tasks', photo));
+      const raw = await firstValueFrom(this.http.post(`${AI}/photo-tasks`, photo));
       this.view.set({ kind: 'ready', preview: this.preview, reply: parsePhotoReply(raw) });
     } catch (e) {
       this.view.set({ kind: 'failed', message: aiErrorText(e) });

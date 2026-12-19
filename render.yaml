@@ -26,3 +26,5 @@ services:
         value: "20000"
       - key: API_DELAY # the 600 ms teaching delay is for localhost only
         value: "0"
+      - key: CORS_ORIGIN # the app on GitHub Pages calls /api and /ai from this origin
+        value: https://ui-mumtaz.github.io

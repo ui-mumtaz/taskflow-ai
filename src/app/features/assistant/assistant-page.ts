@@ -5,6 +5,7 @@ import { aiErrorText, aiFailure } from '../../shared/ai-error';
 import { TaskStore } from '../tasks/task-store';
 import { AuthService } from '../../core/auth/auth.service';
 import { AiUsage } from './ai-usage';
+import { AI } from '../../core/auth/token-store';
 
 /** One streamed answer: the text so far, and whether the stream has finished. */
 interface Answer {
@@ -36,7 +37,7 @@ const MD = '[&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li]:
 /** After a 503, wait this long before the next (paid) try. */
 const BUSY_WAIT_MS = 30_000;
 
-const AI_URL = '/ai/summarize'; // same origin: proxy.conf.json sends /ai to the Genkit server
+const AI_URL = `${AI}/summarize`; // '/ai': proxy.conf.json sends it to the Genkit server · AI 6.3: a full address on Pages
 
 @Component({
   selector: 'app-assistant-page',
