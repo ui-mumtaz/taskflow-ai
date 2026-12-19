@@ -3,6 +3,7 @@ import { Router } from '@angular/router';
 import { FormField, FormRoot, form, required } from '@angular/forms/signals';
 import { AuthService } from '../../core/auth/auth.service';
 import { messageOf } from '../tasks/task-store';
+import { environment } from '../../../environments/environment';
 
 @Component({
   selector: 'app-login-page',
@@ -27,10 +28,13 @@ import { messageOf } from '../tasks/task-store';
         {{ loginForm().submitting() ? 'Logging in…' : 'Log in' }}
       </button>
     </form>
-    <p class="mt-4 text-sm text-slate-500">Demo users: ana / taskflow-ana · ben / taskflow-ben</p>
+    @if (demoUsers) {
+      <p class="mt-4 text-sm text-slate-500">Demo users: ana / taskflow-ana · ben / taskflow-ben</p>
+    }
   `,
 })
 export default class LoginPage {
+  protected readonly demoUsers = environment.demoUsers; // AI 6.3: not on the public site, where these passwords don't work
   readonly returnUrl = input<string>();             // from ?returnUrl=…
   private readonly auth = inject(AuthService);
   private readonly router = inject(Router);

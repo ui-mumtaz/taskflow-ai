@@ -7,5 +7,6 @@ export const environment = {
   production: true,
   apiUrl: `${BACKEND}/api`,
   aiUrl: `${BACKEND}/ai`,
+  demoUsers: false, // AI 6.3: the login page's demo hint
   logRequests: false,
 };
