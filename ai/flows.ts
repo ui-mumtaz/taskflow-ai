@@ -97,7 +97,7 @@ export const suggestTitle = ai.defineFlow(
     const started = Date.now();
     const { text, usage } = await ai.generate({
       model: googleAI.model(MODEL),
-      system: 'You rewrite rough to-do notes into ONE clear, actionable task title. Start with a verb. At most 60 characters. Plain text only: no quotes, no Markdown, no full stop.',
+      system: 'Turn the note into a clear, friendly task title.',
       prompt: draft,
       // a 4-word title needs no reasoning: LOW spent 183 thinking tokens (and 40 s) on "Fix Safari login bug"
       config: { thinkingConfig: { thinkingLevel: QUICK_THINKING } },
