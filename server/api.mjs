@@ -132,7 +132,7 @@ export async function handle(req, res) {
     try {
       if (req.method === 'POST' && id === 'login') {
         const { username = '', password = '' } = await readBody(req);
-        const user = USERS.find((u) => u.username === username.trim().toLowerCase() && u.password === password);
+        const user = USERS.find((u) => String(u.username).toLowerCase() === username.trim().toLowerCase() && u.password === password); // AI 6.3: "Mumtaz" in TASKFLOW_USERS matches too
         return user ? send(res, 200, issue(user)) : send(res, 401, { message: 'Wrong username or password.' });
       }
       if (req.method === 'POST' && id === 'refresh') {
@@ -305,3 +305,4 @@ function serveApp(pathname, res) {
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href; // node server/api.mjs, not an import
 if (isMain) createServer(handle).listen(PORT, () => console.log(`TaskFlow API on http://localhost:${PORT}/api (delay ${DELAY} ms, tokens ${TOKEN_SECONDS} s)` + (APP ? ` + the app from ${APP}` : '')));
+if (isMain) console.log(`users: ${USERS.length} from ${process.env.TASKFLOW_USERS ? 'TASKFLOW_USERS' : 'server/users.json'}`); // a count, never the names or passwords
